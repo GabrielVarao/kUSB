@@ -36,6 +36,40 @@ uint32_t defaultDelay = 0;
 
 bool active = false;
 
+// Validate every line before starting execution.
+bool validateScript(
+    const char* const* script,
+    size_t count
+) {
+    Serial.println("[EXEC] PREFLIGHT START");
+
+    for (size_t i = 0; i < count; ++i) {
+        duck_parser::Command cmd;
+        String error;
+
+        uint32_t lineNumber =
+            static_cast<uint32_t>(i + 1);
+
+        if (!duck_parser::parseLine(
+                String(script[i]),
+                lineNumber,
+                cmd,
+                error
+            )) {
+            Serial.printf(
+                "[EXEC] PREFLIGHT ERROR line %lu: %s\n",
+                (unsigned long)lineNumber,
+                error.c_str()
+            );
+
+            return false;
+        }
+    }
+
+    Serial.println("[EXEC] PREFLIGHT PASSED");
+    return true;
+}
+
 void fail(uint32_t line, const String& reason) {
     Serial.printf(
         "[EXEC] ERROR line %lu: %s\n",
@@ -71,20 +105,40 @@ bool runDemo(bool useInvalidScript) {
         return false;
     }
 
+    const char* const* candidateScript;
+    size_t candidateLines;
+
+    if (useInvalidScript) {
+        candidateScript = invalidScript;
+        candidateLines =
+            sizeof(invalidScript) /
+            sizeof(invalidScript[0]);
+    }
+    else {
+        candidateScript = demoScript;
+        candidateLines =
+            sizeof(demoScript) /
+            sizeof(demoScript[0]);
+    }
+
+    // The entire script must pass validation first.
+    if (!validateScript(
+            candidateScript,
+            candidateLines
+        )) {
+        Serial.println("[EXEC] SCRIPT REJECTED");
+
+        safety::reportError();
+        return false;
+    }
+
     if (!safety::startExecution()) {
         Serial.println("[EXEC] START DENIED");
         return false;
     }
 
-    if (useInvalidScript) {
-        activeScript = invalidScript;
-        totalLines =
-            sizeof(invalidScript) / sizeof(invalidScript[0]);
-    } else {
-        activeScript = demoScript;
-        totalLines =
-            sizeof(demoScript) / sizeof(demoScript[0]);
-    }
+    activeScript = candidateScript;
+    totalLines = candidateLines;
 
     currentLine = 0;
     defaultDelay = 0;
@@ -119,14 +173,16 @@ void update() {
 
     uint32_t now = millis();
 
-    // Handles millis() wraparound correctly.
-    if (static_cast<int32_t>(now - nextStepAt) < 0) {
+    if (static_cast<int32_t>(
+            now - nextStepAt
+        ) < 0) {
         return;
     }
 
     if (currentLine >= totalLines) {
         active = false;
         safety::finishExecution();
+
         Serial.println("[EXEC] FINISHED");
         return;
     }
@@ -134,7 +190,7 @@ void update() {
     duck_parser::Command cmd;
     String error;
 
-    const uint32_t lineNumber =
+    uint32_t lineNumber =
         static_cast<uint32_t>(currentLine + 1);
 
     bool valid = duck_parser::parseLine(
@@ -160,6 +216,7 @@ void update() {
     using Type = duck_parser::CommandType;
 
     switch (cmd.type) {
+
         case Type::EMPTY:
         case Type::COMMENT:
             return;
