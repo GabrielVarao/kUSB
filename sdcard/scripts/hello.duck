@@ -1,0 +1,5 @@
+REM kUSB microSD demonstration
+DEFAULT_DELAY 100
+STRING Hello from virtual microSD
+DELAY 500
+STRINGLN Storage test completed

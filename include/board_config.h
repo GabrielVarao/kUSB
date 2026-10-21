@@ -31,7 +31,7 @@ constexpr uint8_t BOOT_BUTTON = 0;
 
 // Initial feature configuration
 constexpr bool OLED_ENABLED = false;
-constexpr bool SD_ENABLED = false;
+constexpr bool SD_ENABLED = true;
 constexpr bool HID_ENABLED = false;
 constexpr bool WIFI_ENABLED = false;
 

@@ -6,6 +6,7 @@
 #include "hid_mock.h"
 #include "duck_parser.h"
 #include "script_executor.h"
+#include "sd_storage.h"
 
 using namespace kusb;
 
@@ -29,6 +30,8 @@ void printStatus() {
     Serial.println(
         script_executor::isActive() ? "YES" : "NO"
     );
+
+    sd_storage::printStatus();
 }
 
 void printSystemInfo() {
@@ -54,14 +57,11 @@ void printSystemInfo() {
 
     Serial.println("--------------------------------");
     Serial.println("OLED: DISABLED");
-    Serial.println("SD: DISABLED");
     Serial.println("USB HID: DISABLED");
     Serial.println("HID MOCK: ENABLED");
     Serial.println("WiFi: DISABLED");
     Serial.println("Autorun: DISABLED");
     Serial.println("--------------------------------");
-
-    printStatus();
 }
 
 void testParser(
@@ -159,7 +159,8 @@ void processCommand(String command) {
     else if (upper == "FINISH") {
         if (script_executor::isActive()) {
             Serial.println("[DENIED] SCRIPT STILL ACTIVE");
-        } else {
+        }
+        else {
             Serial.println(
                 safety::finishExecution()
                     ? "[OK] FINISHED"
@@ -167,7 +168,10 @@ void processCommand(String command) {
             );
         }
     }
-    else if (upper == "STOP" || upper == "DISARM") {
+    else if (
+        upper == "STOP" ||
+        upper == "DISARM"
+    ) {
         script_executor::abort();
         safety::stop();
         Serial.println("[OK] STOPPED / DISARMED");
@@ -199,11 +203,20 @@ void processCommand(String command) {
     else if (upper == "RUNBAD") {
         script_executor::runDemo(true);
     }
+    else if (upper == "SDSTATUS") {
+        sd_storage::printStatus();
+    }
+    else if (upper == "SDLS") {
+        sd_storage::listScripts();
+    }
+    else if (upper == "SDREAD") {
+        sd_storage::readExample();
+    }
     else if (upper == "HELP") {
         Serial.println(
             "STATUS ARM START FINISH STOP DISARM "
             "ERROR RESET TYPE PARSE TESTSCRIPT "
-            "RUNDEMO RUNBAD"
+            "RUNDEMO RUNBAD SDSTATUS SDLS SDREAD"
         );
     }
     else {
@@ -247,13 +260,16 @@ void setup() {
 
     printSystemInfo();
 
+    sd_storage::begin();
+
     Serial.println("[kUSB] SYSTEM READY");
     Serial.println("[kUSB] Type HELP for commands");
+
+    printStatus();
 }
 
 void loop() {
     updateSerialConsole();
-
     script_executor::update();
 
     uint32_t now = millis();
