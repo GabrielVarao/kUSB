@@ -3,11 +3,11 @@
 
 #include "board_config.h"
 #include "safety_controller.h"
+#include "hid_mock.h"
 
 using namespace kusb;
 
 static uint32_t lastHeartbeat = 0;
-
 static constexpr uint32_t HEARTBEAT_INTERVAL_MS = 5000;
 
 static String commandBuffer;
@@ -18,7 +18,9 @@ void printStatus() {
 
     Serial.print("[kUSB] EXECUTION AUTHORIZED: ");
     Serial.println(
-        safety::canSendHid() ? "YES (SIMULATION)" : "NO"
+        safety::canSendHid()
+            ? "YES (SIMULATION)"
+            : "NO"
     );
 }
 
@@ -54,6 +56,7 @@ void printSystemInfo() {
     Serial.println("OLED: DISABLED");
     Serial.println("SD: DISABLED");
     Serial.println("USB HID: DISABLED");
+    Serial.println("HID MOCK: ENABLED");
     Serial.println("WiFi: DISABLED");
     Serial.println("Autorun: DISABLED");
     Serial.println("--------------------------------");
@@ -63,54 +66,64 @@ void printSystemInfo() {
 
 void processCommand(String command) {
     command.trim();
-    command.toUpperCase();
 
-    if (command == "STATUS") {
+    String upper = command;
+    upper.toUpperCase();
+
+    if (upper == "STATUS") {
         printStatus();
+        return;
     }
-    else if (command == "ARM") {
-        bool result = safety::arm();
-
+    else if (upper == "ARM") {
         Serial.println(
-            result ? "[OK] ARMED" : "[DENIED] ARM"
+            safety::arm()
+                ? "[OK] ARMED"
+                : "[DENIED] ARM"
         );
     }
-    else if (command == "START") {
-        bool result = safety::startExecution();
-
+    else if (upper == "START") {
         Serial.println(
-            result ? "[OK] RUNNING (SIMULATION)"
-                   : "[DENIED] START"
+            safety::startExecution()
+                ? "[OK] RUNNING (SIMULATION)"
+                : "[DENIED] START"
         );
     }
-    else if (command == "FINISH") {
-        bool result = safety::finishExecution();
-
+    else if (upper == "FINISH") {
         Serial.println(
-            result ? "[OK] FINISHED"
-                   : "[DENIED] FINISH"
+            safety::finishExecution()
+                ? "[OK] FINISHED"
+                : "[DENIED] FINISH"
         );
     }
-    else if (command == "STOP") {
+    else if (upper == "STOP") {
         safety::stop();
         Serial.println("[OK] STOPPED");
     }
-    else if (command == "DISARM") {
+    else if (upper == "DISARM") {
         safety::disarm();
         Serial.println("[OK] DISARMED");
     }
-    else if (command == "RESET") {
-        bool result = safety::resetError();
-
+    else if (upper == "ERROR") {
+        safety::reportError();
+        Serial.println("[OK] ERROR STATE");
+    }
+    else if (upper == "RESET") {
         Serial.println(
-            result ? "[OK] ERROR RESET"
-                   : "[DENIED] RESET"
+            safety::resetError()
+                ? "[OK] ERROR RESET"
+                : "[DENIED] RESET"
         );
     }
-    else if (command == "HELP") {
+    else if (upper.startsWith("TYPE ")) {
+        hid_mock::sendText(command.substring(5));
+    }
+    else if (upper == "TYPE") {
+        Serial.println("[ERROR] TEXT REQUIRED");
+    }
+    else if (upper == "HELP") {
         Serial.println(
-            "Commands: STATUS, ARM, START, "
-            "FINISH, STOP, DISARM, RESET"
+            "STATUS, ARM, START, FINISH, STOP, "
+            "DISARM, ERROR, RESET, TYPE <text>"
         );
     }
     else {
@@ -125,13 +138,13 @@ void updateSerialConsole() {
         char c = static_cast<char>(Serial.read());
 
         if (c == '\n' || c == '\r') {
-            if (commandBuffer.length() > 0) {
+            if (!commandBuffer.isEmpty()) {
                 processCommand(commandBuffer);
                 commandBuffer = "";
             }
         }
         else if (c >= 32 && c <= 126) {
-            if (commandBuffer.length() < 40) {
+            if (commandBuffer.length() < 120) {
                 commandBuffer += c;
             }
             else {
@@ -146,10 +159,10 @@ void setup() {
     Serial.begin(115200);
     delay(1500);
 
+    hid_mock::initialize();
     safety::initialize();
 
     Serial.println("[kUSB] BOOTING");
-
     printSystemInfo();
 
     Serial.println("[kUSB] SYSTEM READY");
