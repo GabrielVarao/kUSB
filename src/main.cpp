@@ -5,6 +5,7 @@
 #include "safety_controller.h"
 #include "hid_mock.h"
 #include "duck_parser.h"
+#include "script_executor.h"
 
 using namespace kusb;
 
@@ -19,7 +20,14 @@ void printStatus() {
 
     Serial.print("[kUSB] EXECUTION AUTHORIZED: ");
     Serial.println(
-        safety::canSendHid() ? "YES (SIMULATION)" : "NO"
+        safety::canSendHid()
+            ? "YES (SIMULATION)"
+            : "NO"
+    );
+
+    Serial.print("[kUSB] SCRIPT ACTIVE: ");
+    Serial.println(
+        script_executor::isActive() ? "YES" : "NO"
     );
 }
 
@@ -42,11 +50,6 @@ void printSystemInfo() {
     Serial.printf(
         "PSRAM: %s\n",
         psramFound() ? "DETECTED" : "NOT DETECTED"
-    );
-
-    Serial.printf(
-        "PSRAM Size: %lu bytes\n",
-        (unsigned long)ESP.getPsramSize()
     );
 
     Serial.println("--------------------------------");
@@ -141,32 +144,36 @@ void processCommand(String command) {
 
     if (upper == "ARM") {
         Serial.println(
-            safety::arm() ? "[OK] ARMED" : "[DENIED] ARM"
+            safety::arm()
+                ? "[OK] ARMED"
+                : "[DENIED] ARM"
         );
     }
     else if (upper == "START") {
         Serial.println(
             safety::startExecution()
-                ? "[OK] RUNNING (SIMULATION)"
+                ? "[OK] RUNNING (MANUAL SIMULATION)"
                 : "[DENIED] START"
         );
     }
     else if (upper == "FINISH") {
-        Serial.println(
-            safety::finishExecution()
-                ? "[OK] FINISHED"
-                : "[DENIED] FINISH"
-        );
+        if (script_executor::isActive()) {
+            Serial.println("[DENIED] SCRIPT STILL ACTIVE");
+        } else {
+            Serial.println(
+                safety::finishExecution()
+                    ? "[OK] FINISHED"
+                    : "[DENIED] FINISH"
+            );
+        }
     }
-    else if (upper == "STOP") {
+    else if (upper == "STOP" || upper == "DISARM") {
+        script_executor::abort();
         safety::stop();
-        Serial.println("[OK] STOPPED");
-    }
-    else if (upper == "DISARM") {
-        safety::disarm();
-        Serial.println("[OK] DISARMED");
+        Serial.println("[OK] STOPPED / DISARMED");
     }
     else if (upper == "ERROR") {
+        script_executor::abort();
         safety::reportError();
         Serial.println("[OK] ERROR STATE");
     }
@@ -186,15 +193,24 @@ void processCommand(String command) {
     else if (upper == "TESTSCRIPT") {
         testDemoScript();
     }
+    else if (upper == "RUNDEMO") {
+        script_executor::runDemo(false);
+    }
+    else if (upper == "RUNBAD") {
+        script_executor::runDemo(true);
+    }
     else if (upper == "HELP") {
         Serial.println(
             "STATUS ARM START FINISH STOP DISARM "
-            "ERROR RESET TYPE PARSE TESTSCRIPT"
+            "ERROR RESET TYPE PARSE TESTSCRIPT "
+            "RUNDEMO RUNBAD"
         );
     }
     else {
         Serial.println("[ERROR] UNKNOWN COMMAND");
     }
+
+    printStatus();
 }
 
 void updateSerialConsole() {
@@ -225,6 +241,7 @@ void setup() {
 
     hid_mock::initialize();
     safety::initialize();
+    script_executor::initialize();
 
     Serial.println("[kUSB] BOOTING");
 
@@ -236,6 +253,8 @@ void setup() {
 
 void loop() {
     updateSerialConsole();
+
+    script_executor::update();
 
     uint32_t now = millis();
 

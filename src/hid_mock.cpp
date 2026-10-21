@@ -1,5 +1,4 @@
 #include <Arduino.h>
-
 #include "hid_mock.h"
 #include "safety_controller.h"
 
@@ -18,7 +17,7 @@ void initialize() {
 bool sendText(const String& text) {
     if (!safety::canSendHid()) {
         Serial.println(
-            "[MOCK HID] DENIED: System is not RUNNING"
+            "[MOCK HID] DENIED"
         );
         return false;
     }
@@ -31,6 +30,16 @@ bool sendText(const String& text) {
     Serial.print("[MOCK HID] TEXT: ");
     Serial.println(text);
 
+    return true;
+}
+
+bool sendEnter() {
+    if (!safety::canSendHid()) {
+        Serial.println("[MOCK HID] DENIED");
+        return false;
+    }
+
+    Serial.println("[MOCK HID] KEY: ENTER");
     return true;
 }
 
