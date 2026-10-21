@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-s3-devkitc-1",
+      "id": "esp1",
+      "top": 60,
+      "left": 220,
+      "attrs": { "flashSize": "16", "psramSize": "8", "psramType": "octal" }
+    },
+    { "type": "wokwi-microsd-card", "id": "sd1", "top": 190, "left": 10, "attrs": {} },
+    { "type": "wokwi-neopixel", "id": "rgb1", "top": 80, "left": 480, "attrs": {} }
+  ],
+  "connections": [
+    [ "sd1:VCC", "esp1:3V3.1", "red", [] ],
+    [ "sd1:GND", "esp1:GND.1", "black", [] ],
+    [ "sd1:CS", "esp1:10", "green", [] ],
+    [ "sd1:DI", "esp1:11", "green", [] ],
+    [ "sd1:SCK", "esp1:12", "green", [] ],
+    [ "sd1:DO", "esp1:13", "green", [] ],
+    [ "rgb1:VDD", "esp1:3V3.1", "red", [] ],
+    [ "rgb1:VSS", "esp1:GND.1", "black", [] ],
+    [ "rgb1:DIN", "esp1:1", "green", [] ],
+    ["esp1:TX", "$serialMonitor:RX", "", []],
+    ["esp1:RX", "$serialMonitor:TX", "", []]
+  ],
+  "dependencies": {}
+}
