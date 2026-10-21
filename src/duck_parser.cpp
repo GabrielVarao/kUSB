@@ -26,11 +26,15 @@ bool parseDelay(
             return false;
         }
 
-        number = number * 10 + (c - '0');
+        uint32_t digit =
+            static_cast<uint32_t>(c - '0');
 
-        if (number > MAX_DELAY_MS) {
+        // Check BEFORE multiplication to prevent overflow.
+        if (number > (MAX_DELAY_MS - digit) / 10u) {
             return false;
         }
+
+        number = number * 10u + digit;
     }
 
     result = number;
