@@ -4,13 +4,14 @@
 #include "board_config.h"
 #include "safety_controller.h"
 #include "hid_mock.h"
+#include "duck_parser.h"
 
 using namespace kusb;
 
-static uint32_t lastHeartbeat = 0;
-static constexpr uint32_t HEARTBEAT_INTERVAL_MS = 5000;
-
 static String commandBuffer;
+static uint32_t lastHeartbeat = 0;
+
+static constexpr uint32_t HEARTBEAT_MS = 5000;
 
 void printStatus() {
     Serial.print("[kUSB] STATE: ");
@@ -18,24 +19,20 @@ void printStatus() {
 
     Serial.print("[kUSB] EXECUTION AUTHORIZED: ");
     Serial.println(
-        safety::canSendHid()
-            ? "YES (SIMULATION)"
-            : "NO"
+        safety::canSendHid() ? "YES (SIMULATION)" : "NO"
     );
 }
 
 void printSystemInfo() {
     Serial.println();
     Serial.println("================================");
-    Serial.println("          kUSB SYSTEM           ");
+    Serial.println("          kUSB SYSTEM");
     Serial.println("================================");
 
     Serial.printf(
         "Firmware: %s\n",
         board::FIRMWARE_VERSION
     );
-
-    Serial.println("Board: ESP32-S3-WROOM-1-N16R8");
 
     Serial.printf(
         "Flash: %lu bytes\n",
@@ -64,6 +61,73 @@ void printSystemInfo() {
     printStatus();
 }
 
+void testParser(
+    const String& input,
+    uint32_t lineNumber = 1
+) {
+    duck_parser::Command parsed;
+    String error;
+
+    bool valid = duck_parser::parseLine(
+        input, lineNumber, parsed, error
+    );
+
+    if (!valid) {
+        Serial.printf(
+            "[PARSER] ERROR line %lu: %s\n",
+            (unsigned long)lineNumber,
+            error.c_str()
+        );
+        return;
+    }
+
+    Serial.printf(
+        "[PARSER] OK line %lu: %s\n",
+        (unsigned long)lineNumber,
+        duck_parser::typeName(parsed.type)
+    );
+
+    if (
+        parsed.type == duck_parser::CommandType::STRING ||
+        parsed.type == duck_parser::CommandType::STRINGLN
+    ) {
+        Serial.print("[PARSER] TEXT: ");
+        Serial.println(parsed.text);
+    }
+
+    if (
+        parsed.type == duck_parser::CommandType::DELAY ||
+        parsed.type == duck_parser::CommandType::DEFAULT_DELAY
+    ) {
+        Serial.printf(
+            "[PARSER] DELAY: %lu ms\n",
+            (unsigned long)parsed.delayMs
+        );
+    }
+}
+
+void testDemoScript() {
+    const char* lines[] = {
+        "REM kUSB test script",
+        "DEFAULT_DELAY 100",
+        "STRING Hello kUSB",
+        "DELAY 500",
+        "ENTER",
+        "INVALID_COMMAND"
+    };
+
+    Serial.println("[PARSER] TEST SCRIPT START");
+
+    constexpr size_t count =
+        sizeof(lines) / sizeof(lines[0]);
+
+    for (size_t i = 0; i < count; i++) {
+        testParser(lines[i], i + 1);
+    }
+
+    Serial.println("[PARSER] TEST SCRIPT END");
+}
+
 void processCommand(String command) {
     command.trim();
 
@@ -74,11 +138,10 @@ void processCommand(String command) {
         printStatus();
         return;
     }
-    else if (upper == "ARM") {
+
+    if (upper == "ARM") {
         Serial.println(
-            safety::arm()
-                ? "[OK] ARMED"
-                : "[DENIED] ARM"
+            safety::arm() ? "[OK] ARMED" : "[DENIED] ARM"
         );
     }
     else if (upper == "START") {
@@ -117,20 +180,21 @@ void processCommand(String command) {
     else if (upper.startsWith("TYPE ")) {
         hid_mock::sendText(command.substring(5));
     }
-    else if (upper == "TYPE") {
-        Serial.println("[ERROR] TEXT REQUIRED");
+    else if (upper.startsWith("PARSE ")) {
+        testParser(command.substring(6));
+    }
+    else if (upper == "TESTSCRIPT") {
+        testDemoScript();
     }
     else if (upper == "HELP") {
         Serial.println(
-            "STATUS, ARM, START, FINISH, STOP, "
-            "DISARM, ERROR, RESET, TYPE <text>"
+            "STATUS ARM START FINISH STOP DISARM "
+            "ERROR RESET TYPE PARSE TESTSCRIPT"
         );
     }
     else {
         Serial.println("[ERROR] UNKNOWN COMMAND");
     }
-
-    printStatus();
 }
 
 void updateSerialConsole() {
@@ -144,7 +208,7 @@ void updateSerialConsole() {
             }
         }
         else if (c >= 32 && c <= 126) {
-            if (commandBuffer.length() < 120) {
+            if (commandBuffer.length() < 180) {
                 commandBuffer += c;
             }
             else {
@@ -163,6 +227,7 @@ void setup() {
     safety::initialize();
 
     Serial.println("[kUSB] BOOTING");
+
     printSystemInfo();
 
     Serial.println("[kUSB] SYSTEM READY");
@@ -174,7 +239,7 @@ void loop() {
 
     uint32_t now = millis();
 
-    if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
+    if (now - lastHeartbeat >= HEARTBEAT_MS) {
         lastHeartbeat = now;
 
         Serial.print("[kUSB] HEARTBEAT: ");
