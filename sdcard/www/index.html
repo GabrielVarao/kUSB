@@ -1,0 +1,82 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1">
+
+  <title>kUSB // Device Monitor</title>
+
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+
+<body>
+  <main>
+    <header>
+      <div class="logo">k<span>USB</span></div>
+
+      <div id="connection" class="connection">
+        CONNECTING
+      </div>
+    </header>
+
+    <div class="subtitle">
+      EMBEDDED CONTROL SYSTEM / DEVICE MONITOR / 0.1.0-dev
+    </div>
+
+    <div class="grid">
+      <section class="panel">
+        <div class="label">SAFETY STATE</div>
+        <div id="state" class="value">--</div>
+      </section>
+
+      <section class="panel">
+        <div class="label">SCRIPT EXECUTOR</div>
+        <div id="executor" class="value">--</div>
+      </section>
+
+      <section class="panel">
+        <div class="label">MICROSD STORAGE</div>
+        <div id="sd" class="value">--</div>
+      </section>
+
+      <section class="panel">
+        <div class="label">SELECTED SCRIPT</div>
+        <div id="selected" class="value">--</div>
+      </section>
+    </div>
+
+    <div class="section-header">
+      <div class="section-title">SCRIPT LIBRARY</div>
+      <div id="script-count" class="section-count">
+        LOADING
+      </div>
+    </div>
+
+    <div id="script-list" class="script-list">
+      <div class="empty">Reading microSD...</div>
+    </div>
+
+    <div class="section-header">
+      <div class="section-title">SCRIPT PREVIEW</div>
+      <div class="section-count">READ ONLY</div>
+    </div>
+
+    <div class="panel">
+      <div id="preview-filename" class="label">
+        NO FILE OPEN
+      </div>
+
+      <pre id="script-preview" class="preview-code">Select a file above to preview its contents.</pre>
+    </div>
+
+    <footer>
+      SIMULATION MODE // USB HID DISABLED<br>
+      READ-ONLY INTERFACE // NO REMOTE EXECUTION<br>
+      STATUS: 1.5S REFRESH // LIBRARY: 5S REFRESH
+    </footer>
+  </main>
+</body>
+</html>
