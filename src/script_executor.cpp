@@ -6,6 +6,7 @@
 #include "safety_controller.h"
 #include "hid_mock.h"
 #include "sd_storage.h"
+#include "script_manager.h"
 
 namespace kusb {
 namespace script_executor {
@@ -258,6 +259,53 @@ bool runSdDemo() {
     return startText(
         content,
         "sd:/scripts/hello.duck"
+    );
+}
+
+bool runSelected() {
+    if (
+        active ||
+        safety::getState() != safety::State::ARMED
+    ) {
+        Serial.println(
+            "[EXEC] DENIED: ARM REQUIRED"
+        );
+        return false;
+    }
+
+    const String filename =
+        script_manager::getSelected();
+
+    if(filename.isEmpty()) {
+        Serial.println(
+            "[EXEC] DENIED: NO SCRIPT SELECTED"
+        );
+        return false;
+    }
+
+    String content;
+    String error;
+
+    if (!sd_storage::loadScript(
+        filename,
+        content,
+        error
+    )) {
+        Serial.print("[EXEC] SD LOAD ERROR: ");
+        Serial.println(error);
+
+        safety::reportError();
+        return false;
+    }
+
+    const String source =
+        "sd:/scripts/" + filename;
+
+    // Reuse the existing safety gate and full preflight.
+
+    return startText(
+        content,
+        source.c_str()
     );
 }
 

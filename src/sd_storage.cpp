@@ -150,7 +150,12 @@ void readExample() {
 }
 
 
-bool loadExample(String& content, String& error) {
+
+bool loadScript(
+    const String& filename,
+    String& content,
+    String& error
+) {
     content = "";
     error = "";
 
@@ -159,9 +164,47 @@ bool loadExample(String& content, String& error) {
         return false;
     }
 
-    const char* path = "/scripts/hello.duck";
+    // Independently validate the filename before opening.
+    if (
+        filename.isEmpty() ||
+        filename.length() > 40 ||
+        (
+            !filename.endsWith(".duck") &&
+            !filename.endsWith(".txt")
+        )
+    ) {
+        error = "Invalid filename";
+        return false;
+    }
 
-    File file = SD.open(path, FILE_READ);
+    for (size_t i = 0; i < filename.length(); ++i) {
+        const char c = filename[i];
+
+        const bool allowed =
+            (c >= 'a' && c <= 'z') ||
+            (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') ||
+            c == '_' ||
+            c == '-' ||
+            c == '.';
+
+        if (!allowed) {
+            error = "Invalid filename characters";
+            return false;
+        }
+    }
+
+    if (
+        filename.startsWith(".") ||
+        filename.indexOf("..") >= 0
+    ) {
+        error = "Invalid filename path";
+        return false;
+    }
+
+    const String path = "/scripts/" + filename;
+
+    File file = SD.open(path.c_str(), FILE_READ);
 
     if (!file || file.isDirectory()) {
         error = "Script file unavailable";
@@ -173,18 +216,26 @@ bool loadExample(String& content, String& error) {
         return false;
     }
 
-
-    const size_t MAX_SCRIPT_SIZE = 4096;
+    constexpr size_t MAX_SCRIPT_SIZE = 4096;
     const size_t fileSize = file.size();
 
-    if (fileSize == 0 || fileSize > MAX_SCRIPT_SIZE) {
+    if (
+        fileSize == 0 ||
+        fileSize > MAX_SCRIPT_SIZE
+    ) {
         error = "Invalid script size";
         file.close();
         return false;
     }
 
-    for (size_t i = 0; i < fileSize; i++) {
-        int value = file.read();
+    if (!content.reserve(fileSize + 1)) {
+        error = "Out of memory";
+        file.close();
+        return false;
+    }
+
+    for (size_t i = 0; i < fileSize; ++i) {
+        const int value = file.read();
 
         if (value < 0) {
             error = "Incomplete file read";
@@ -193,8 +244,8 @@ bool loadExample(String& content, String& error) {
             return false;
         }
 
-        if  (value == 0) {
-            error = "Binary data now allowed";
+        if (value == 0) {
+            error = "Binary script data not allowed";
             content = "";
             file.close();
             return false;
@@ -205,14 +256,33 @@ bool loadExample(String& content, String& error) {
 
     file.close();
 
+    if (content.length() != fileSize) {
+        error = "Script memory allocation failed";
+        content = "";
+        return false;
+    }
+
     Serial.printf(
         "[SD] LOADED: %s (%lu bytes)\n",
-        path,
+        path.c_str(),
         (unsigned long)content.length()
     );
 
     return true;
 }
+
+// Backwards compatibility with the original RUNSD command.
+bool loadExample(
+    String& content,
+    String& error
+) {
+    return loadScript(
+        "hello.duck",
+        content,
+        error
+    );
+}
+
 
 }
 }

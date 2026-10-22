@@ -8,6 +8,8 @@ void initialize();
 bool runDemo(bool invalidScript = false);
 bool runSdDemo();
 
+bool runSelected();
+
 void update();
 void abort();
 

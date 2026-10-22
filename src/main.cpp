@@ -7,6 +7,7 @@
 #include "duck_parser.h"
 #include "script_executor.h"
 #include "sd_storage.h"
+#include "script_manager.h"
 
 using namespace kusb;
 
@@ -204,6 +205,20 @@ void processCommand(String command) {
     else if (upper == "SDREAD") {
         sd_storage::readExample();
     }
+    else if (upper == "SCRIPTS") {
+        script_manager::listScripts();
+    }
+    else if (upper == "SELECTED") {
+        script_manager::printSelected();
+    }
+    else if (upper.startsWith("SELECT ")) {
+        script_manager::selectScript(
+            command.substring(7)
+        );
+    }
+    else if (upper == "RUNSELECTED") {
+        script_executor::runSelected();
+    }
     else if (upper == "HELP") {
         Serial.println("Available commands:");
         Serial.println("  STATUS");
@@ -220,6 +235,7 @@ void processCommand(String command) {
         Serial.println("  SDSTATUS");
         Serial.println("  SDLS");
         Serial.println("  SDREAD");
+        Serial.println("  RUNSELECTED");
     }
     else {
         Serial.println("[ERROR] UNKNOWN COMMAND");
@@ -266,6 +282,8 @@ void setup() {
     printSystemInfo();
 
     sd_storage::begin();
+
+    script_manager::initialize();
 
     Serial.println("[kUSB] SYSTEM READY");
     Serial.println("[kUSB] Type HELP for commands");

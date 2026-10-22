@@ -10,6 +10,11 @@ void printStatus();
 void listScripts();
 void readExample();
 
+bool loadScript(
+    const String& filename,
+    String& content,
+    String& error
+);
 
 // Load hello.duck into memory
 // Returns false and an error messaege on failure
