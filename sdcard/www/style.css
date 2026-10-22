@@ -184,6 +184,53 @@ footer {
   line-height: 1.9;
 }
 
+
+/* STEP 9.6 - SCRIPT VALIDATION */
+
+.validation-panel {
+    margin-top: 16px;
+    padding: 15px 16px;
+    background: #1b2022;
+    border: 1px solid var(--border);
+}
+
+.validation-state {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+}
+
+.validation-state.valid {
+    color: #8bc9a3;
+}
+
+.validation-state.invalid {
+    color: #e58c79;
+}
+
+.validation-state.pending {
+    color: var(--accent);
+}
+
+.validation-state.unavailable {
+    color: var(--muted);
+}
+
+.validation-detail {
+    margin: 9px 0 0;
+    color: var(--muted);
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.validation-detail:empty {
+    display: none;
+}
+
+
 @media (max-width: 560px) {
   .grid {
     grid-template-columns: 1fr;

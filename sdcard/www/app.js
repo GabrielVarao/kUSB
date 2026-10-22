@@ -121,48 +121,165 @@ async function refreshScripts() {
   }
 }
 
+function showValidation(state, title, detail = "") {
+    const stateElement =
+        document.getElementById("validation-state");
+
+    const detailElement =
+        document.getElementById("validation-detail");
+
+    stateElement.className =
+        "validation-state " + state;
+
+    stateElement.textContent = title;
+    detailElement.textContent = detail;
+}
+
 async function previewScript(filename) {
-  const requestId = ++previewRequestId;
+    const requestId = ++previewRequestId;
 
-  const filenameElement =
-    document.getElementById("preview-filename");
+    const filenameElement =
+        document.getElementById("preview-filename");
 
-  const previewElement =
-    document.getElementById("script-preview");
+    const previewElement =
+        document.getElementById("script-preview");
 
-  filenameElement.textContent = filename;
-  previewElement.textContent = "Loading script...";
+    filenameElement.textContent = filename;
+    previewElement.textContent = "Loading script...";
 
-  try {
-    const url =
-      "/api/script?name=" +
-      encodeURIComponent(filename);
+    showValidation(
+        "pending",
+        "VALIDATING...",
+        "Reading script from microSD"
+    );
 
-    const response = await fetch(url, {
-      cache: "no-store"
-    });
+    const encodedName = encodeURIComponent(filename);
 
-    const content = await response.text();
+    // STEP 1: Load the script contents.
+    let content;
 
-    if (requestId !== previewRequestId) {
-      return;
+    try {
+        const response = await fetch(
+            "/api/script?name=" + encodedName,
+            { cache: "no-store" }
+        );
+
+        content = await response.text();
+
+        if (requestId !== previewRequestId) {
+            return;
+        }
+
+        if (!response.ok) {
+            throw new Error(content);
+        }
+
+        previewElement.textContent = content;
+
+    } catch (error) {
+        if (requestId !== previewRequestId) {
+            return;
+        }
+
+        previewElement.textContent =
+            "Preview unavailable";
+
+        showValidation(
+            "unavailable",
+            "PREVIEW DENIED",
+            error.message
+        );
+
+        return;
     }
 
-    if (!response.ok) {
-      throw new Error(content);
+    // STEP 2: Validate the script.
+    try {
+        const response = await fetch(
+            "/api/validate?name=" + encodedName,
+            { cache: "no-store" }
+        );
+
+        if (requestId !== previewRequestId) {
+            return;
+        }
+
+        if (!response.ok) {
+            if (response.status === 409) {
+                showValidation(
+                    "unavailable",
+                    "VALIDATION UNAVAILABLE",
+                    "Device must be DISARMED"
+                );
+                return;
+            }
+
+            throw new Error(
+                "Validation API returned HTTP " +
+                response.status
+            );
+        }
+
+        const result = await response.json();
+
+        if (requestId !== previewRequestId) {
+            return;
+        }
+
+        if (typeof result.valid !== "boolean") {
+            throw new Error("Invalid API response");
+        }
+
+        // VALID SCRIPT
+        if (result.valid) {
+            showValidation(
+                "valid",
+                "VALID SCRIPT",
+                result.lines +
+                " lines checked | 0 errors"
+            );
+
+            return;
+        }
+
+        // INVALID SCRIPT
+        const lineNumber = Number(result.errorLine);
+
+        let detail =
+            result.error || "Unknown validation error";
+
+        if (
+            Number.isInteger(lineNumber) &&
+            lineNumber > 0
+        ) {
+            const lines = content.split(/\r?\n/);
+            const problemLine = lines[lineNumber - 1];
+
+            detail =
+                "Line " + lineNumber + ": " + detail;
+
+            if (problemLine !== undefined) {
+                detail += "\n> " + problemLine;
+            }
+        }
+
+        showValidation(
+            "invalid",
+            "INVALID SCRIPT",
+            detail
+        );
+
+    } catch (error) {
+        if (requestId !== previewRequestId) {
+            return;
+        }
+
+        showValidation(
+            "unavailable",
+            "VALIDATION ERROR",
+            error.message
+        );
     }
-
-    // Never interpret script content as HTML.
-    previewElement.textContent = content;
-
-  } catch (error) {
-    if (requestId !== previewRequestId) {
-      return;
-    }
-
-    previewElement.textContent =
-      "Preview error: " + error.message;
-  }
 }
 
 refreshStatus();
