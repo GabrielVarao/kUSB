@@ -10,5 +10,10 @@ void printStatus();
 void listScripts();
 void readExample();
 
+
+// Load hello.duck into memory
+// Returns false and an error messaege on failure
+bool loadExample(String& content, String& error);
+
 }
 }

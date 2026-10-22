@@ -72,7 +72,10 @@ void testParser(
     String error;
 
     bool valid = duck_parser::parseLine(
-        input, lineNumber, parsed, error
+        input,
+        lineNumber,
+        parsed,
+        error
     );
 
     if (!valid) {
@@ -134,6 +137,10 @@ void testDemoScript() {
 void processCommand(String command) {
     command.trim();
 
+    if (command.isEmpty()) {
+        return;
+    }
+
     String upper = command;
     upper.toUpperCase();
 
@@ -149,36 +156,21 @@ void processCommand(String command) {
                 : "[DENIED] ARM"
         );
     }
-    else if (upper == "START") {
-        Serial.println(
-            safety::startExecution()
-                ? "[OK] RUNNING (MANUAL SIMULATION)"
-                : "[DENIED] START"
-        );
-    }
-    else if (upper == "FINISH") {
-        if (script_executor::isActive()) {
-            Serial.println("[DENIED] SCRIPT STILL ACTIVE");
-        }
-        else {
-            Serial.println(
-                safety::finishExecution()
-                    ? "[OK] FINISHED"
-                    : "[DENIED] FINISH"
-            );
-        }
-    }
     else if (
         upper == "STOP" ||
         upper == "DISARM"
     ) {
         script_executor::abort();
         safety::stop();
-        Serial.println("[OK] STOPPED / DISARMED");
+
+        Serial.println(
+            "[OK] STOPPED / DISARMED"
+        );
     }
     else if (upper == "ERROR") {
         script_executor::abort();
         safety::reportError();
+
         Serial.println("[OK] ERROR STATE");
     }
     else if (upper == "RESET") {
@@ -187,9 +179,6 @@ void processCommand(String command) {
                 ? "[OK] ERROR RESET"
                 : "[DENIED] RESET"
         );
-    }
-    else if (upper.startsWith("TYPE ")) {
-        hid_mock::sendText(command.substring(5));
     }
     else if (upper.startsWith("PARSE ")) {
         testParser(command.substring(6));
@@ -203,6 +192,9 @@ void processCommand(String command) {
     else if (upper == "RUNBAD") {
         script_executor::runDemo(true);
     }
+    else if (upper == "RUNSD") {
+        script_executor::runSdDemo();
+    }
     else if (upper == "SDSTATUS") {
         sd_storage::printStatus();
     }
@@ -213,11 +205,21 @@ void processCommand(String command) {
         sd_storage::readExample();
     }
     else if (upper == "HELP") {
-        Serial.println(
-            "STATUS ARM START FINISH STOP DISARM "
-            "ERROR RESET TYPE PARSE TESTSCRIPT "
-            "RUNDEMO RUNBAD SDSTATUS SDLS SDREAD"
-        );
+        Serial.println("Available commands:");
+        Serial.println("  STATUS");
+        Serial.println("  ARM");
+        Serial.println("  STOP");
+        Serial.println("  DISARM");
+        Serial.println("  ERROR");
+        Serial.println("  RESET");
+        Serial.println("  PARSE <command>");
+        Serial.println("  TESTSCRIPT");
+        Serial.println("  RUNDEMO");
+        Serial.println("  RUNBAD");
+        Serial.println("  RUNSD");
+        Serial.println("  SDSTATUS");
+        Serial.println("  SDLS");
+        Serial.println("  SDREAD");
     }
     else {
         Serial.println("[ERROR] UNKNOWN COMMAND");
@@ -242,7 +244,10 @@ void updateSerialConsole() {
             }
             else {
                 commandBuffer = "";
-                Serial.println("[ERROR] COMMAND TOO LONG");
+
+                Serial.println(
+                    "[ERROR] COMMAND TOO LONG"
+                );
             }
         }
     }
@@ -270,6 +275,7 @@ void setup() {
 
 void loop() {
     updateSerialConsole();
+
     script_executor::update();
 
     uint32_t now = millis();

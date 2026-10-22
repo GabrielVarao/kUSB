@@ -5,55 +5,105 @@
 #include "duck_parser.h"
 #include "safety_controller.h"
 #include "hid_mock.h"
+#include "sd_storage.h"
 
 namespace kusb {
 namespace script_executor {
 
 namespace {
 
-const char* const demoScript[] = {
-    "REM kUSB safe demonstration",
-    "DEFAULT_DELAY 100",
-    "STRING Hello kUSB",
-    "DELAY 3000",
-    "STRINGLN Executor finished",
-    "ENTER"
-};
+constexpr size_t MAX_SCRIPT_BYTES = 4096;
+constexpr uint32_t MAX_SCRIPT_LINES = 64;
 
-const char* const invalidScript[] = {
-    "REM Error handling demonstration",
-    "STRING Before error",
-    "INVALID_COMMAND"
-};
+const char* const DEMO_SCRIPT =
+    "REM kUSB safe demonstration\n"
+    "DEFAULT_DELAY 100\n"
+    "STRING Hello kUSB\n"
+    "DELAY 3000\n"
+    "STRINGLN Executor finished\n"
+    "ENTER\n";
 
-const char* const* activeScript = nullptr;
+const char* const INVALID_SCRIPT =
+    "REM Error handling demonstration\n"
+    "STRING Before error\n"
+    "INVALID_COMMAND\n";
 
-size_t totalLines = 0;
-size_t currentLine = 0;
+String activeScript;
 
+size_t cursor = 0;
+
+uint32_t currentLine = 0;
 uint32_t nextStepAt = 0;
 uint32_t defaultDelay = 0;
 
 bool active = false;
 
-// Validate every line before starting execution.
-bool validateScript(
-    const char* const* script,
-    size_t count
+// Read one line from a script stored in RAM.
+bool nextLine(
+    const String& text,
+    size_t& position,
+    String& line
 ) {
+    if (position >= text.length()) {
+        return false;
+    }
+
+    int newline = text.indexOf(
+        '\n',
+        static_cast<unsigned int>(position)
+    );
+
+    if (newline < 0) {
+        line = text.substring(position);
+        position = text.length();
+    } else {
+        line = text.substring(
+            position,
+            static_cast<size_t>(newline)
+        );
+
+        position = static_cast<size_t>(newline) + 1;
+    }
+
+    return true;
+}
+
+// Validate all lines BEFORE executing any command.
+bool validateScript(const String& script) {
     Serial.println("[EXEC] PREFLIGHT START");
 
-    for (size_t i = 0; i < count; ++i) {
-        duck_parser::Command cmd;
+    if (
+        script.isEmpty() ||
+        script.length() > MAX_SCRIPT_BYTES
+    ) {
+        Serial.println(
+            "[EXEC] PREFLIGHT ERROR: INVALID SIZE"
+        );
+        return false;
+    }
+
+    size_t position = 0;
+    uint32_t lineNumber = 0;
+
+    String line;
+
+    while (nextLine(script, position, line)) {
+        ++lineNumber;
+
+        if (lineNumber > MAX_SCRIPT_LINES) {
+            Serial.println(
+                "[EXEC] PREFLIGHT ERROR: TOO MANY LINES"
+            );
+            return false;
+        }
+
+        duck_parser::Command command;
         String error;
 
-        uint32_t lineNumber =
-            static_cast<uint32_t>(i + 1);
-
         if (!duck_parser::parseLine(
-                String(script[i]),
+                line,
                 lineNumber,
-                cmd,
+                command,
                 error
             )) {
             Serial.printf(
@@ -66,11 +116,19 @@ bool validateScript(
         }
     }
 
-    Serial.println("[EXEC] PREFLIGHT PASSED");
+    Serial.printf(
+        "[EXEC] PREFLIGHT PASSED: %lu lines\n",
+        (unsigned long)lineNumber
+    );
+
     return true;
 }
 
-void fail(uint32_t line, const String& reason) {
+// Enter ERROR and trigger the HID release callback.
+void fail(
+    uint32_t line,
+    const String& reason
+) {
     Serial.printf(
         "[EXEC] ERROR line %lu: %s\n",
         (unsigned long)line,
@@ -78,15 +136,82 @@ void fail(uint32_t line, const String& reason) {
     );
 
     active = false;
+    activeScript = "";
+
     safety::reportError();
 }
 
+// Shared start procedure for all script sources.
+bool startText(
+    const String& script,
+    const char* source
+) {
+    if (
+        active ||
+        safety::getState() != safety::State::ARMED
+    ) {
+        Serial.println(
+            "[EXEC] DENIED: ARM REQUIRED"
+        );
+        return false;
+    }
+
+    if (
+        script.isEmpty() ||
+        script.length() > MAX_SCRIPT_BYTES
+    ) {
+        Serial.println("[EXEC] INVALID SCRIPT SIZE");
+        safety::reportError();
+        return false;
+    }
+
+    // Independent copy protects the execution data.
+    activeScript = script;
+
+    if (activeScript.length() != script.length()) {
+        Serial.println("[EXEC] MEMORY ERROR");
+        activeScript = "";
+        safety::reportError();
+        return false;
+    }
+
+    // Nothing executes if validation fails.
+    if (!validateScript(activeScript)) {
+        Serial.println("[EXEC] SCRIPT REJECTED");
+
+        activeScript = "";
+        safety::reportError();
+        return false;
+    }
+
+    if (!safety::startExecution()) {
+        activeScript = "";
+        Serial.println("[EXEC] START DENIED");
+        return false;
+    }
+
+    cursor = 0;
+    currentLine = 0;
+    defaultDelay = 0;
+    nextStepAt = millis();
+
+    active = true;
+
+    Serial.print("[EXEC] SOURCE: ");
+    Serial.println(source);
+
+    Serial.println("[EXEC] SCRIPT STARTED");
+
+    return true;
 }
+
+} // namespace
 
 void initialize() {
     active = false;
-    activeScript = nullptr;
-    totalLines = 0;
+    activeScript = "";
+
+    cursor = 0;
     currentLine = 0;
     defaultDelay = 0;
     nextStepAt = 0;
@@ -96,68 +221,58 @@ bool isActive() {
     return active;
 }
 
-bool runDemo(bool useInvalidScript) {
+bool runDemo(bool invalidScript) {
+    return startText(
+        String(
+            invalidScript
+                ? INVALID_SCRIPT
+                : DEMO_SCRIPT
+        ),
+        "internal:demo"
+    );
+}
+
+// New: execute a script loaded from microSD.
+bool runSdDemo() {
     if (
         active ||
         safety::getState() != safety::State::ARMED
     ) {
-        Serial.println("[EXEC] DENIED: ARM REQUIRED");
+        Serial.println(
+            "[EXEC] DENIED: ARM REQUIRED"
+        );
         return false;
     }
 
-    const char* const* candidateScript;
-    size_t candidateLines;
+    String content;
+    String error;
 
-    if (useInvalidScript) {
-        candidateScript = invalidScript;
-        candidateLines =
-            sizeof(invalidScript) /
-            sizeof(invalidScript[0]);
-    }
-    else {
-        candidateScript = demoScript;
-        candidateLines =
-            sizeof(demoScript) /
-            sizeof(demoScript[0]);
-    }
-
-    // The entire script must pass validation first.
-    if (!validateScript(
-            candidateScript,
-            candidateLines
-        )) {
-        Serial.println("[EXEC] SCRIPT REJECTED");
+    if (!sd_storage::loadExample(content, error)) {
+        Serial.print("[EXEC] SD LOAD ERROR: ");
+        Serial.println(error);
 
         safety::reportError();
         return false;
     }
 
-    if (!safety::startExecution()) {
-        Serial.println("[EXEC] START DENIED");
-        return false;
-    }
-
-    activeScript = candidateScript;
-    totalLines = candidateLines;
-
-    currentLine = 0;
-    defaultDelay = 0;
-    nextStepAt = millis();
-    active = true;
-
-    Serial.println("[EXEC] SCRIPT STARTED");
-    return true;
+    return startText(
+        content,
+        "sd:/scripts/hello.duck"
+    );
 }
 
 void abort() {
     if (active) {
         Serial.printf(
-            "[EXEC] ABORTED at line %lu\n",
+            "[EXEC] ABORTED before line %lu\n",
             (unsigned long)(currentLine + 1)
         );
     }
 
     active = false;
+    activeScript = "";
+
+    cursor = 0;
 }
 
 void update() {
@@ -167,49 +282,52 @@ void update() {
 
     if (!safety::canSendHid()) {
         active = false;
+        activeScript = "";
+
         Serial.println("[EXEC] SAFETY ABORT");
         return;
     }
 
     uint32_t now = millis();
 
-    if (static_cast<int32_t>(
-            now - nextStepAt
-        ) < 0) {
+    // Non-blocking wait, safe across millis() wraparound.
+    if (
+        static_cast<int32_t>(now - nextStepAt) < 0
+    ) {
         return;
     }
 
-    if (currentLine >= totalLines) {
+    String line;
+
+    // End of script.
+    if (!nextLine(activeScript, cursor, line)) {
         active = false;
+        activeScript = "";
+
         safety::finishExecution();
 
         Serial.println("[EXEC] FINISHED");
         return;
     }
 
+    ++currentLine;
+
     duck_parser::Command cmd;
     String error;
 
-    uint32_t lineNumber =
-        static_cast<uint32_t>(currentLine + 1);
-
-    bool valid = duck_parser::parseLine(
-        String(activeScript[currentLine]),
-        lineNumber,
-        cmd,
-        error
-    );
-
-    if (!valid) {
-        fail(lineNumber, error);
+    if (!duck_parser::parseLine(
+            line,
+            currentLine,
+            cmd,
+            error
+        )) {
+        fail(currentLine, error);
         return;
     }
 
-    currentLine++;
-
     Serial.printf(
         "[EXEC] LINE %lu: %s\n",
-        (unsigned long)lineNumber,
+        (unsigned long)currentLine,
         duck_parser::typeName(cmd.type)
     );
 
@@ -231,7 +349,10 @@ void update() {
 
         case Type::STRING:
             if (!hid_mock::sendText(cmd.text)) {
-                fail(lineNumber, "HID operation denied");
+                fail(
+                    currentLine,
+                    "HID operation denied"
+                );
                 return;
             }
             break;
@@ -241,25 +362,34 @@ void update() {
                 !hid_mock::sendText(cmd.text) ||
                 !hid_mock::sendEnter()
             ) {
-                fail(lineNumber, "HID operation denied");
+                fail(
+                    currentLine,
+                    "HID operation denied"
+                );
                 return;
             }
             break;
 
         case Type::ENTER:
             if (!hid_mock::sendEnter()) {
-                fail(lineNumber, "HID operation denied");
+                fail(
+                    currentLine,
+                    "HID operation denied"
+                );
                 return;
             }
             break;
 
         default:
-            fail(lineNumber, "Unsupported command");
+            fail(
+                currentLine,
+                "Unsupported command"
+            );
             return;
     }
 
     nextStepAt = millis() + defaultDelay;
 }
 
-}
-}
+} // namespace script_executor
+} // namespace kusb

@@ -7,6 +7,8 @@
 #include "sd_storage.h"
 
 namespace kusb {
+
+
 namespace sd_storage {
 
 namespace {
@@ -145,6 +147,71 @@ void readExample() {
     Serial.println("[SD] FILE CONTENT END");
 
     file.close();
+}
+
+
+bool loadExample(String& content, String& error) {
+    content = "";
+    error = "";
+
+    if (!mounted) {
+        error = "SD not ready";
+        return false;
+    }
+
+    const char* path = "/scripts/hello.duck";
+
+    File file = SD.open(path, FILE_READ);
+
+    if (!file || file.isDirectory()) {
+        error = "Script file unavailable";
+
+        if (file) {
+            file.close();
+        }
+
+        return false;
+    }
+
+
+    const size_t MAX_SCRIPT_SIZE = 4096;
+    const size_t fileSize = file.size();
+
+    if (fileSize == 0 || fileSize > MAX_SCRIPT_SIZE) {
+        error = "Invalid script size";
+        file.close();
+        return false;
+    }
+
+    for (size_t i = 0; i < fileSize; i++) {
+        int value = file.read();
+
+        if (value < 0) {
+            error = "Incomplete file read";
+            content = "";
+            file.close();
+            return false;
+        }
+
+        if  (value == 0) {
+            error = "Binary data now allowed";
+            content = "";
+            file.close();
+            return false;
+        }
+
+        content += static_cast<char>(value);
+    }
+
+    file.close();
+
+    Serial.printf(
+        "[SD] LOADED: %s (%lu bytes)\n",
+        path,
+        (unsigned long)content.length()
+    );
+
+    return true;
 }
 
 }
