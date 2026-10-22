@@ -121,6 +121,104 @@ async function refreshScripts() {
   }
 }
 
+function renderScriptPreview(content, errorLine = 0) {
+    const viewer = 
+      document.getElementById("script-preview");
+
+    
+      // Normalize windows and unix line endings.
+      let normalized = content.replace(/\r\n?/g, "\n");
+
+      // ignore the single final newline, matching
+      // the firmware's script line counting
+      if (normalized.endsWith("\n")) {
+        normalized = normalized.slice(0, -1);
+      }
+
+      const lines = normalized.split("\n");
+      const fragment = document.createDocumentFragment();
+
+      const knownCommands = new Set([
+        "STRING",
+        "STRINGLN",
+        "DELAY",
+        "DEFAULT_DELAY",
+        "ENTER"
+      ]);
+
+      lines.forEach((line, index) => {
+        const lineNumber = index + 1;
+
+        const row = document.createElement("div");
+        row.className = "code-line";
+
+        if (lineNumber === errorLine) {
+            row.classList.add("is-error");
+        }
+
+        const number = document.createElement("span");
+        number.className = "code-line-number";
+        number.textContent = String(lineNumber);
+
+        const code = document.createElement("span");
+        code.className = "code-line-content";
+
+        const trimmed = line.trimStart();
+
+        // Comments: render the entire line in green
+        if (
+            /^REM(?:\s|$)/i.test(trimmed) ||
+            trimmed.startsWith("//")
+        ) {
+            const comment = document.createElement("span");
+            comment.className = "token-comment";
+            comment.textContent = line;
+
+            code.appendChild(comment);
+        } else {
+            // Separate the command keyword from its arguments
+            const match = line.match(
+                /^(\s*)([A-Za-z_]+)(?=\s|$)/
+            );
+
+            if (match) {
+                const leadingWhitespace = match[1];
+                const keyword = match[2];
+                const upperKeyword = keyword.toUpperCase();
+
+                code.appendChild(
+                    document.createTextNode(leadingWhitespace)
+                );
+
+                const token = document.createElement("span");
+
+                token.className = knownCommands.has(upperKeyword)
+                    ? "token-command"
+                    : "token-unknown";
+                
+                token.textContent = keyword;
+                code.appendChild(token);
+
+                const remainder = line.slice(match[0].length);
+
+                code.appendChild(
+                    document.createTextNode(remainder)
+                );
+            } else {
+                code.textContent = line;
+            }
+            
+        }
+
+        row.appendChild(number);
+        row.appendChild(code);
+        fragment.appendChild(row);
+      });
+
+      // Safe: never interpret DuckScript as HTML
+      viewer.replaceChildren(fragment);
+}
+
 function showValidation(state, title, detail = "") {
     const stateElement =
         document.getElementById("validation-state");
@@ -174,7 +272,7 @@ async function previewScript(filename) {
             throw new Error(content);
         }
 
-        previewElement.textContent = content;
+        renderScriptPreview(content);
 
     } catch (error) {
         if (requestId !== previewRequestId) {
@@ -262,6 +360,8 @@ async function previewScript(filename) {
                 detail += "\n> " + problemLine;
             }
         }
+
+        renderScriptPreview(content, lineNumber);
 
         showValidation(
             "invalid",

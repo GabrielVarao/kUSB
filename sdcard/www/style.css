@@ -231,6 +231,76 @@ footer {
 }
 
 
+/* STEP 9.7 - DUCKSCRIPT CODE VIEWER */
+
+.code-viewer {
+    margin-top: 18px;
+    padding: 10px 0;
+
+    background: #1b2022;
+    border: 1px solid var(--border);
+
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.8;
+
+    max-height: 440px;
+    overflow: auto;
+    tab-size: 4;
+}
+
+.code-line {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr);
+    min-height: 22px;
+}
+
+.code-line-number {
+    padding: 0 12px 0 6px;
+
+    color: #707b80;
+    text-align: right;
+    user-select: none;
+
+    border-right: 1px solid #343b3e;
+}
+
+.code-line-content {
+    padding: 0 14px;
+
+    color: var(--text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+
+.token-comment {
+    color: #8bc9a3;
+}
+
+.token-command {
+    color: #df9852;
+    font-weight: 600;
+}
+
+.token-unknown {
+    color: #e58c79;
+}
+
+.code-line.is-error {
+    background: #392728;
+    box-shadow: inset 3px 0 0 #e58c79;
+}
+
+.code-line.is-error .code-line-number {
+    color: #e58c79;
+    font-weight: 700;
+}
+
+.code-line.is-error .code-line-content {
+    color: #f2b1a2;
+}
+
 @media (max-width: 560px) {
   .grid {
     grid-template-columns: 1fr;
