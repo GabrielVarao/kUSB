@@ -1,5 +1,6 @@
-REM kUSB STOP test
-DEFAULT_DELAY 100
-STRING Before STOP
-DELAY 10000
-STRING After STOP - SHOULD NOT EXECUTE
+
+REM kUSB second demonstration
+DEFAULT_DELAY 150
+STRING This is script number two
+DELAY 500
+STRINGLN Script manager test

@@ -8,6 +8,7 @@
 #include "script_executor.h"
 #include "sd_storage.h"
 #include "script_manager.h"
+#include "web_ui.h"
 
 using namespace kusb;
 
@@ -285,6 +286,8 @@ void setup() {
 
     script_manager::initialize();
 
+    web_ui::begin();
+
     Serial.println("[kUSB] SYSTEM READY");
     Serial.println("[kUSB] Type HELP for commands");
 
@@ -295,6 +298,8 @@ void loop() {
     updateSerialConsole();
 
     script_executor::update();
+
+    web_ui::update();
 
     uint32_t now = millis();
 
