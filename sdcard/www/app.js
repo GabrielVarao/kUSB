@@ -3,6 +3,7 @@
 
 let currentSelected = "";
 let previewRequestId = 0;
+let previewLocked = false;
 
 function highlightSelected() {
   document.querySelectorAll(".script-row").forEach(row => {
@@ -43,6 +44,35 @@ async function refreshStatus() {
       currentSelected || "NONE";
 
     highlightSelected();
+    
+    const locked = data.state !== "DISARMED";
+
+    if (locked && !previewLocked) {
+        // Invalidate any unfinished preview requests.
+        ++previewRequestId;
+
+        document.getElementById(
+            "preview-filename"
+        ).textContent = "PREVIEW LOCKED";
+
+        document.getElementById(
+            "script-preview"
+        ).textContent = 
+            "Preview unavailable while device is " +
+            data.state;
+        
+        showValidation(
+            "unavailable",
+            "PREVIEW LOCKED",
+            "Use STOP to return to DISARMED"
+        );
+    }
+
+    previewLocked = locked;
+
+    document.querySelectorAll(".script-row").forEach(row => {
+        row.disabled = locked;
+    });
 
   } catch (error) {
     document.getElementById("connection").textContent =
@@ -86,6 +116,7 @@ async function refreshScripts() {
     for (const script of data.scripts) {
       const row = document.createElement("button");
       row.type = "button";
+      row.disabled = previewLocked;
       row.className = "script-row";
       row.dataset.name = script.name;
 
@@ -234,6 +265,10 @@ function showValidation(state, title, detail = "") {
 }
 
 async function previewScript(filename) {
+
+    if (previewLocked) {
+        return;
+    }
     const requestId = ++previewRequestId;
 
     const filenameElement =

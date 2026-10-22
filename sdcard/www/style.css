@@ -301,6 +301,19 @@ footer {
     color: #f2b1a2;
 }
 
+
+
+/* STEP 9.8 - SAFETY LOCK */
+
+.script-row:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.script-row:disabled:hover {
+    background: var(--panel);
+}
+
 @media (max-width: 560px) {
   .grid {
     grid-template-columns: 1fr;
