@@ -12,6 +12,7 @@
 #include "script_executor.h"
 #include "script_manager.h"
 #include "sd_storage.h"
+#include "script_validator.h"
 
 namespace kusb {
 namespace web_ui {
@@ -282,6 +283,103 @@ void sendScriptPreview() {
     );
 }
 
+String jsonQuote(const String& input) {
+    String output = "\"";
+
+    for (size_t i = 0; i < input.length(); ++i) {
+        const unsigned char c = input[i];
+
+        if (c == '"' || c == '\\') {
+            output += '\\';
+            output += static_cast<char>(c);
+        }
+        else if (c < 32 || c > 126) {
+            output += '?';
+        }
+        else {
+            output += static_cast<char>(c);
+        }
+    }
+
+    output += '"';
+    return output;
+}
+
+void sendValidation() {
+    if (
+        safety::getState() !=
+        safety::State::DISARMED
+    ) {
+        server.send(
+            409,
+            "application/json",
+            "{\"error\":\"DISARM_REQUIRED\"}"
+        );
+        return;
+    }
+
+    if (!server.hasArg("name")) {
+        server.send(
+            400,
+            "application/json",
+            "{\"error\":\"MISSING_FILENAME\"}"
+        );
+        return;
+    }
+
+    String content;
+    String error;
+
+    if (!sd_storage::loadScript(
+        server.arg("name"),
+        content,
+        error
+    )) {
+        server.send(
+            404,
+            "application/json",
+            "{\"error\":\"SCRIPT_UNAVAILABLE\"}"
+        );
+        return;
+    }
+
+    script_validator::Result result;
+
+    script_validator::validate(
+        content,
+        result
+    );
+
+    String json = "{";
+
+    json += "\"valid\":";
+    json += result.valid ? "true" : "false";
+
+    json += ",\"lines\":";
+    json += String(result.lineCount);
+
+    json += ",\"errorLine\":";
+    json += String(result.errorLine);
+
+    json += ",\"error\":";
+    json += jsonQuote(result.error);
+
+    json += "}";
+
+    server.sendHeader("Cache-Control", "no-store");
+    server.sendHeader(
+        "X-Content-Type-Options",
+        "nosniff"
+    );
+
+    server.send(
+        200,
+        "application/json",
+        json
+    );
+}
+
+
 } // namespace
 
 void begin() {
@@ -324,6 +422,12 @@ void begin() {
         "/api/script",
         HTTP_GET,
         sendScriptPreview
+    );
+    
+    server.on(
+        "/api/validate",
+        HTTP_GET,
+        sendValidation
     );
 
     server.onNotFound([]() {

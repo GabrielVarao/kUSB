@@ -7,6 +7,7 @@
 #include "hid_mock.h"
 #include "sd_storage.h"
 #include "script_manager.h"
+#include "script_validator.h"
 
 namespace kusb {
 namespace script_executor {
@@ -70,60 +71,40 @@ bool nextLine(
 }
 
 // Validate all lines BEFORE executing any command.
+
 bool validateScript(const String& script) {
     Serial.println("[EXEC] PREFLIGHT START");
 
-    if (
-        script.isEmpty() ||
-        script.length() > MAX_SCRIPT_BYTES
-    ) {
-        Serial.println(
-            "[EXEC] PREFLIGHT ERROR: INVALID SIZE"
-        );
-        return false;
-    }
+    script_validator::Result result;
 
-    size_t position = 0;
-    uint32_t lineNumber = 0;
-
-    String line;
-
-    while (nextLine(script, position, line)) {
-        ++lineNumber;
-
-        if (lineNumber > MAX_SCRIPT_LINES) {
-            Serial.println(
-                "[EXEC] PREFLIGHT ERROR: TOO MANY LINES"
-            );
-            return false;
-        }
-
-        duck_parser::Command command;
-        String error;
-
-        if (!duck_parser::parseLine(
-                line,
-                lineNumber,
-                command,
-                error
-            )) {
+    if (!script_validator::validate(
+        script,
+        result
+    )) {
+        if (result.errorLine > 0) {
             Serial.printf(
                 "[EXEC] PREFLIGHT ERROR line %lu: %s\n",
-                (unsigned long)lineNumber,
-                error.c_str()
+                (unsigned long)result.errorLine,
+                result.error.c_str()
             );
-
-            return false;
+        } else {
+            Serial.printf(
+                "[EXEC] PREFLIGHT ERROR: %s\n",
+                result.error.c_str()
+            );
         }
+
+        return false;
     }
 
     Serial.printf(
         "[EXEC] PREFLIGHT PASSED: %lu lines\n",
-        (unsigned long)lineNumber
+        (unsigned long)result.lineCount
     );
 
     return true;
 }
+
 
 // Enter ERROR and trigger the HID release callback.
 void fail(
