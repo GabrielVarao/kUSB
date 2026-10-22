@@ -5,6 +5,7 @@
 
 #include "board_config.h"
 #include "sd_storage.h"
+#include "spi_bus.h"
 
 namespace kusb {
 
@@ -30,16 +31,8 @@ bool begin() {
 
     Serial.println("[SD] INITIALIZING");
 
-    pinMode(board::SD_CS, OUTPUT);
-    digitalWrite(board::SD_CS, HIGH);
-
-    SPI.begin(
-        board::SPI_SCK,
-        board::SPI_MISO,
-        board::SPI_MOSI,
-        board::SD_CS
-    );
-
+    spi_bus::initialize(); 
+    
     if (!SD.begin(
         board::SD_CS,
         SPI,
