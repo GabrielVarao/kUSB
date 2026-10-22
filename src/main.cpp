@@ -9,6 +9,7 @@
 #include "sd_storage.h"
 #include "script_manager.h"
 #include "web_ui.h"
+#include "status_led.h"
 
 using namespace kusb;
 
@@ -276,6 +277,7 @@ void setup() {
 
     hid_mock::initialize();
     safety::initialize();
+    status_led::initialize();
     script_executor::initialize();
 
     Serial.println("[kUSB] BOOTING");
@@ -298,6 +300,8 @@ void loop() {
     updateSerialConsole();
 
     script_executor::update();
+
+    status_led::update();
 
     web_ui::update();
 
