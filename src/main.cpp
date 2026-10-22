@@ -10,6 +10,7 @@
 #include "script_manager.h"
 #include "web_ui.h"
 #include "status_led.h"
+#include "oled_status.h"
 
 using namespace kusb;
 
@@ -59,10 +60,15 @@ void printSystemInfo() {
     );
 
     Serial.println("--------------------------------");
-    Serial.println("OLED: DISABLED");
+    #ifdef KUSB_WOKWI
+        Serial.println("OLED: MOCK ENABLED");
+        Serial.println("WiFi: WOKWI SIMULATION ENABLED");
+    #else  
+        Serial.println("OLED: SPI HARDWARE PENDING");
+        Serial.println("WiFi: DISABLED");
+    #endif
     Serial.println("USB HID: DISABLED");
     Serial.println("HID MOCK: ENABLED");
-    Serial.println("WiFi: DISABLED");
     Serial.println("Autorun: DISABLED");
     Serial.println("--------------------------------");
 }
@@ -240,7 +246,8 @@ void processCommand(String command) {
         Serial.println("  RUNSELECTED");
     }
     else {
-        Serial.println("[ERROR] UNKNOWN COMMAND");
+        Serial.println("[ERROR] UNKNOWN COMMAND: ");
+        Serial.println(command);
     }
 
     printStatus();
@@ -288,6 +295,8 @@ void setup() {
 
     script_manager::initialize();
 
+    oled_status::initialize();
+
     web_ui::begin();
 
     Serial.println("[kUSB] SYSTEM READY");
@@ -302,6 +311,8 @@ void loop() {
     script_executor::update();
 
     status_led::update();
+
+    oled_status::update();
 
     web_ui::update();
 
