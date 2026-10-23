@@ -5,3 +5,7 @@ elf = '.pio/build/kusb_wokwi/firmware.elf'
 [[net.forward]]
 from = "localhost:8180"
 to = "target:80"
+[[sdcard]]
+folder = "sdcard"
+size = "8M"
+writeback = true

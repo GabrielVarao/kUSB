@@ -570,7 +570,34 @@ footer {
     flex: 1;
   }
 }
+/* Script Studio device library */
 
+.kb-device-library {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.kb-device-library button {
+  width: 100%;
+  text-align: left;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  padding: 10px;
+  background: #22282d;
+}
+
+.kb-device-library button:hover {
+  background: #393e41;
+  border-color: #d89a5b;
+}
+
+.kb-device-library .kb-library-empty {
+  color: #98a2a9;
+  font-size: 12px;
+}
 @media (max-width: 560px) {
   .grid {
     grid-template-columns: 1fr;

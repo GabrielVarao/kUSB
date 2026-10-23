@@ -905,3 +905,191 @@ setInterval(refreshScripts, 5000);
     initializeStudio();
   }
 })();
+
+/* kUSB Script Studio – SD saving v0.2 */
+
+(() => {
+  function initializeSdSaving() {
+    const button = document.getElementById("kb-save-sd");
+    const filename = document.getElementById("kb-filename");
+    const editor = document.getElementById("kb-code");
+    const message = document.getElementById("kb-message");
+
+    if (!button || !filename || !editor || !message) {
+      return;
+    }
+
+    button.addEventListener("click", async () => {
+      const name = filename.value.trim();
+      const content = editor.value;
+      const bytes = new TextEncoder().encode(content).length;
+
+      if (
+        !/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(duck|txt)$/.test(name) ||
+        name.length > 40 ||
+        name.includes("..")
+      ) {
+        message.textContent = "Invalid script filename.";
+        message.dataset.kind = "error";
+        return;
+      }
+
+      if (!content || bytes > 4096) {
+        message.textContent =
+          "Script must contain 1–4096 bytes.";
+        message.dataset.kind = "error";
+        return;
+      }
+
+      button.disabled = true;
+      message.textContent = "Validating and saving...";
+
+      try {
+        const response = await fetch(
+          `/api/script/save?name=${encodeURIComponent(name)}`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8"
+            },
+            body: content
+          }
+        );
+
+        const result = await response.text();
+
+        message.textContent = result;
+        message.dataset.kind = response.ok
+          ? "success"
+          : "error";
+      } catch (error) {
+        message.textContent =
+          `Save failed: ${error.message}`;
+        message.dataset.kind = "error";
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      initializeSdSaving
+    );
+  } else {
+    initializeSdSaving();
+  }
+})();
+
+
+/* kUSB Script Studio - Device Library v0.3 */
+
+(() => {
+  function initializeDeviceLibrary() {
+    const container =
+      document.getElementById("kb-device-library");
+
+    const refreshButton =
+      document.getElementById("kb-refresh-library");
+
+    const filename =
+      document.getElementById("kb-filename");
+
+    const loadButton =
+      document.getElementById("kb-load-sd");
+
+    if (
+      !container ||
+      !refreshButton ||
+      !filename ||
+      !loadButton
+    ) {
+      return;
+    }
+
+    async function refreshLibrary() {
+      refreshButton.disabled = true;
+      container.textContent = "Loading scripts...";
+
+      try {
+        const response = await fetch("/api/scripts", {
+          cache: "no-store"
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        if (!Array.isArray(data.scripts)) {
+          throw new Error("Invalid library response");
+        }
+
+        container.replaceChildren();
+
+        if (data.scripts.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "kb-library-empty";
+          empty.textContent = "No scripts found";
+          container.appendChild(empty);
+          return;
+        }
+
+        for (const script of data.scripts) {
+          const button = document.createElement("button");
+
+          button.type = "button";
+          button.textContent =
+            `${script.name} (${script.size} B)`;
+
+          button.addEventListener("click", () => {
+            const confirmed = confirm(
+              `Load ${script.name}? ` +
+              "Unsaved editor changes will be replaced."
+            );
+
+            if (!confirmed) return;
+
+            filename.value = script.name;
+            loadButton.click();
+          });
+
+          container.appendChild(button);
+        }
+
+        if (data.truncated) {
+          const notice = document.createElement("div");
+          notice.className = "kb-library-empty";
+          notice.textContent =
+            "Only part of the library is displayed.";
+          container.appendChild(notice);
+        }
+
+      } catch (error) {
+        container.textContent =
+          `Library unavailable: ${error.message}`;
+      } finally {
+        refreshButton.disabled = false;
+      }
+    }
+
+    refreshButton.addEventListener(
+      "click",
+      refreshLibrary
+    );
+
+    refreshLibrary();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      initializeDeviceLibrary
+    );
+  } else {
+    initializeDeviceLibrary();
+  }
+})();
+

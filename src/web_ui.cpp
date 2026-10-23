@@ -430,6 +430,129 @@ void begin() {
         sendValidation
     );
 
+    server.on("/api/script/save", HTTP_POST, []() {
+
+        // Only allow saving when DISARMED
+        if (
+            safety::getState() != safety::State::DISARMED ||
+            script_executor::isActive()
+        ) {
+            server.send(
+                409,
+                "text/plain",
+                "Saving requires DISARMED state"
+            );
+            return;
+        }
+
+        // Check SD availability
+        if (!sd_storage::ready()) {
+            server.send(
+                503,
+                "text/plain",
+                "SD not ready"
+            );
+            return;
+        }
+
+        // Read the filename from the request
+        String name = server.arg("name");
+
+        // Reuse our existing filename validator
+        if (!validFilename(name)) {
+            server.send(
+                400,
+                "text/plain",
+                "Invalid filename"
+            );
+            return;
+        }
+
+        // Read script contents.
+        String content = server.arg("plain");
+
+        if(
+            content.isEmpty() ||
+            content.length() > MAX_SCRIPT_BYTES
+        ) {
+            server.send(
+                413,
+                "text/plain",
+                "Invalid script size"
+            );
+            return;
+        }
+
+        //Validate script using our firmware parser
+        script_validator::Result result;
+
+        if (!script_validator::validate(content, result)) {
+            server.send(
+                422,
+                "text/plain",
+                "Validation failed at line " +
+                    String(result.errorLine) +
+                    ": " + result.error
+            );
+            return;
+        }
+
+        // Only allow writing inside /script/
+        String path = "/scripts/" + name;
+
+        // Prevent overwritting an existing script
+        if (SD.exists(path)) {
+            server.send(
+                409,
+                "text/plain",
+                "Script already exists"
+            );
+            return;
+        }
+
+        // Create the new script file.
+        File file = SD.open(path, FILE_WRITE);
+
+        if (!file) {
+            server.send(
+                500,
+                "text/plain",
+                "Could not create script"
+            );
+            return;
+        }
+
+        size_t written = file.write(
+            reinterpret_cast<const uint8_t*>(
+                content.c_str()
+            ),
+            content.length()
+        );
+
+        file.flush();
+        file.close();
+
+        // Remove incoplete fiiles
+        if (written != content.length()) {
+            SD.remove(path);
+
+            server.send(
+                500,
+                "text/plain",
+                "Incomplete write"
+            );
+            return;
+        }
+
+        Serial.println("[STUDIO] SAVED: " + path);
+
+        server.send(
+            201,
+            "text/plain",
+            "Saved to " + path
+        );
+    });
+
     server.onNotFound([]() {
         server.send(
             404,
