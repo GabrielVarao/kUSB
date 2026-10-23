@@ -458,6 +458,39 @@ setInterval(refreshScripts, 5000);
     const command = el("kb-command");
     const argument = el("kb-argument");
     const drafts = el("kb-drafts");
+    let baseline = {
+        name: "",
+        source: "local",
+        original: "",
+        displayed: ""
+    };
+
+    function markClean(source = "local", raw = code.value) {
+        baseline = {
+            name: filename.value.trim(),
+            source,
+            original: raw,
+            displayed: code.value
+        };
+
+        refreshEditor();
+    }
+
+    function hasUnsavedChanges() {
+        return (
+            filename.value.trim() !== baseline.name ||
+            code.value !== baseline.displayed
+        );
+    }
+
+    window.kusbStudio = {
+        getBaseline: () => ({ ...baseline }),
+        hasUnsavedChanges,
+
+        markSavedToSd: () => {
+            markClean("sd", code.value);
+        }
+    };
 
     const byteLength = value =>
       encoder.encode(value).length;
@@ -482,7 +515,7 @@ setInterval(refreshScripts, 5000);
       const value = code.value;
       const count = value.split("\n").length;
       const bytes = byteLength(value);
-
+      
       lines.textContent =
         Array.from(
           { length: count },
@@ -492,9 +525,21 @@ setInterval(refreshScripts, 5000);
       metrics.textContent =
         `${count}/${MAX_LINES} lines / ` +
         `${bytes}/${MAX_BYTES} bytes`;
+    
+      const dirtyStatus =
+        document.getElementById("kb-dirty-status");
+
+        if (dirtyStatus) {
+            dirtyStatus.textContent = hasUnsavedChanges()
+              ? "UNSAVED CHANGES"
+              : "UNCHANGED";
+            
+            dirtyStatus.dataset.dirty =
+              hasUnsavedChanges() ? "true" : "false";
+        }
     }
 
-    function setScript(name, text) {
+    function setScript(name, text, source = "local") {
       if (!safeFilename(name)) {
         report("Invalid script filename.", false);
         return false;
@@ -507,6 +552,8 @@ setInterval(refreshScripts, 5000);
 
       filename.value = name;
       code.value = text.replace(/\r\n/g, "\n");
+
+      markClean(source, text);
 
       refreshEditor();
       report(`Loaded ${name}`);
@@ -675,13 +722,25 @@ setInterval(refreshScripts, 5000);
 
     code.addEventListener("input", refreshEditor);
 
+    filename.addEventListener("input", refreshEditor);
+
     code.addEventListener("scroll", () => {
       lines.scrollTop = code.scrollTop;
     });
 
     el("kb-new").addEventListener("click", () => {
+      // Warn before discarding unsaved changes
+      if (
+        hasUnsavedChanges() &&
+        !confirm("Discard unsaved editor changes?")
+      ) {
+        return;
+      }
+      //Create a new blank script
       filename.value = "new_script.duck";
       code.value = "REM New kUSB script\n";
+      // Mark this new document as unchanged
+      markClean("local")
       refreshEditor();
       report("New script created.");
       code.focus();
@@ -752,7 +811,7 @@ setInterval(refreshScripts, 5000);
             }
           }
 
-          setScript(name, text);
+          setScript(name, text, "sd");
         } catch (error) {
           report(`SD load failed: ${error.message}`, false);
         }
@@ -904,6 +963,13 @@ setInterval(refreshScripts, 5000);
   } else {
     initializeStudio();
   }
+
+  window.addEventListener("beforeunload", event => {
+    if (!hasUnsavedChanges()) return;
+
+    event.preventDefault();
+    event.returnValue = "";
+  });
 })();
 
 /* kUSB Script Studio – SD saving v0.2 */
@@ -962,6 +1028,14 @@ setInterval(refreshScripts, 5000);
         message.dataset.kind = response.ok
           ? "success"
           : "error";
+        
+        if (response.ok) {
+            window.kusbStudio?.markSavedToSd();
+
+            document
+              .getElementById("kb-refresh-library")
+              ?.click();
+        }
       } catch (error) {
         message.textContent =
           `Save failed: ${error.message}`;
@@ -1093,3 +1167,129 @@ setInterval(refreshScripts, 5000);
   }
 })();
 
+
+/* =========================================
+   kUSB SCRIPT STUDIO - EXISTING FILE UPDATE
+   ========================================= */
+
+(() => {
+  "use strict";
+
+  const encoder = new TextEncoder();
+
+  function fingerprint(text) {
+    let hash = 0x811c9dc5;
+
+    for (const byte of encoder.encode(text)) {
+      hash ^= byte;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+
+    return hash.toString(16).padStart(8, "0");
+  }
+
+  function initializeUpdater() {
+    const button =
+      document.getElementById("kb-update-sd");
+
+    const filename =
+      document.getElementById("kb-filename");
+
+    const code =
+      document.getElementById("kb-code");
+
+    const message =
+      document.getElementById("kb-message");
+
+    if (!button || !filename || !code || !message) {
+      return;
+    }
+
+    function report(text, ok) {
+      message.textContent = text;
+      message.dataset.kind = ok ? "success" : "error";
+    }
+
+    button.addEventListener("click", async () => {
+      const studio = window.kusbStudio;
+
+      if (!studio) {
+        report("Editor state unavailable.", false);
+        return;
+      }
+
+      const original = studio.getBaseline();
+      const currentName = filename.value.trim();
+
+      // Only update a script actually loaded from SD.
+      if (
+        original.source !== "sd" ||
+        original.name !== currentName
+      ) {
+        report(
+          "Open the existing script from Device Library first.",
+          false
+        );
+        return;
+      }
+
+      if (!studio.hasUnsavedChanges()) {
+        report("No changes to save.", true);
+        return;
+      }
+
+      if (
+        !confirm(
+          `Save changes to ${currentName} on microSD?`
+        )
+      ) {
+        return;
+      }
+
+      button.disabled = true;
+      report("Saving updated script...", true);
+
+      try {
+        const version = fingerprint(original.original);
+
+        const url =
+          "/api/script/update" +
+          "?name=" + encodeURIComponent(currentName) +
+          "&expected=" + encodeURIComponent(version);
+
+        const response = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "text/plain; charset=utf-8"
+          },
+          body: code.value
+        });
+
+        const result = await response.text();
+
+        report(result, response.ok);
+
+        if (response.ok) {
+          studio.markSavedToSd();
+
+          document
+            .getElementById("kb-refresh-library")
+            ?.click();
+        }
+      } catch (error) {
+        report("Save failed: " + error.message, false);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      initializeUpdater
+    );
+  } else {
+    initializeUpdater();
+  }
+})();

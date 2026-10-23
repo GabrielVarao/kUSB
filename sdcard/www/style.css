@@ -598,6 +598,25 @@ footer {
   color: #98a2a9;
   font-size: 12px;
 }
+#kb-dirty-status {
+  color: #8a969e;
+  font-size: 10px;
+  letter-spacing: 0.6px;
+}
+
+#kb-dirty-status[data-dirty="true"] {
+  color: #e0a15e;
+  font-weight: 700;
+}
+
+#kb-update-sd {
+  border-color: #b9844e;
+  color: #e5ae77;
+}
+
+#kb-update-sd:hover {
+  background: #423629;
+}
 @media (max-width: 560px) {
   .grid {
     grid-template-columns: 1fr;

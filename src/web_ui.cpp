@@ -380,6 +380,256 @@ void sendValidation() {
 }
 
 
+/* =========================================
+   SCRIPT STUDIO - SAFE SCRIPT UPDATE
+   ========================================= */
+
+uint32_t scriptFingerprint(const String& content) {
+    uint32_t hash = 2166136261UL;
+
+    for (size_t i = 0; i < content.length(); ++i) {
+        hash ^= static_cast<uint8_t>(content[i]);
+        hash *= 16777619UL;
+    }
+
+    return hash;
+}
+
+String fingerprintHex(const String& content) {
+    char buffer[9];
+
+    snprintf(
+        buffer,
+        sizeof(buffer),
+        "%08lx",
+        static_cast<unsigned long>(
+            scriptFingerprint(content)
+        )
+    );
+
+    return String(buffer);
+}
+
+void updateExistingScript() {
+    if (
+        safety::getState() != safety::State::DISARMED ||
+        script_executor::isActive()
+    ) {
+        server.send(
+            409, "text/plain",
+            "Updating requires DISARMED state"
+        );
+        return;
+    }
+
+    if (!sd_storage::ready()) {
+        server.send(
+            503, "text/plain", "SD not ready"
+        );
+        return;
+    }
+
+    const String name = server.arg("name");
+    const String expected = server.arg("expected");
+    const String content = server.arg("plain");
+
+    if (!validFilename(name) || expected.length() != 8) {
+        server.send(
+            400, "text/plain",
+            "Invalid filename or version"
+        );
+        return;
+    }
+
+    if (
+        content.isEmpty() ||
+        content.length() > MAX_SCRIPT_BYTES
+    ) {
+        server.send(
+            413, "text/plain",
+            "Invalid script size"
+        );
+        return;
+    }
+
+    script_validator::Result result;
+
+    if (!script_validator::validate(content, result)) {
+        server.send(
+            422, "text/plain",
+            "Validation failed at line " +
+                String(result.errorLine) +
+                ": " + result.error
+        );
+        return;
+    }
+
+    // Read the current SD version before overwriting.
+    String previous;
+    String readError;
+
+    if (!sd_storage::loadScript(
+        name, previous, readError
+    )) {
+        server.send(
+            404, "text/plain",
+            "Original script unavailable: " + readError
+        );
+        return;
+    }
+
+    // Prevent overwriting a newer version.
+    // FNV-1a is a change-detection fingerprint,
+    // not a cryptographic authentication mechanism.
+    if (fingerprintHex(previous) != expected) {
+        server.send(
+            409, "text/plain",
+            "Script changed on SD. Reload before saving."
+        );
+        return;
+    }
+
+    const String path = "/scripts/" + name;
+
+    // Hidden filenames keep these internal files
+    // out of the normal script library.
+    const String staged =
+        "/scripts/." + name + ".pending";
+
+    const String backup =
+        "/scripts/." + name + ".backup";
+
+    // Do not destroy a backup left by an
+    // interrupted previous update.
+    if (SD.exists(backup)) {
+        server.send(
+            409, "text/plain",
+            "Recovery backup exists. Check SD manually."
+        );
+        return;
+    }
+
+    // An abandoned staging file can be discarded
+    // only when no recovery backup exists.
+    if (SD.exists(staged) && !SD.remove(staged)) {
+        server.send(
+            500, "text/plain",
+            "Could not clear old staging file"
+        );
+        return;
+    }
+
+    // Stage new content without touching the original.
+    File file = SD.open(staged, FILE_WRITE);
+
+    if (!file) {
+        server.send(
+            500, "text/plain",
+            "Could not create staging file"
+        );
+        return;
+    }
+
+    const size_t written = file.write(
+        reinterpret_cast<const uint8_t*>(
+            content.c_str()
+        ),
+        content.length()
+    );
+
+    file.flush();
+    file.close();
+
+    if (written != content.length()) {
+        SD.remove(staged);
+
+        server.send(
+            500, "text/plain",
+            "Incomplete staging write"
+        );
+        return;
+    }
+
+    // Verify the staged bytes before replacement.
+    File check = SD.open(staged, FILE_READ);
+
+    bool verified =
+        check &&
+        !check.isDirectory() &&
+        check.size() == content.length();
+
+    for (
+        size_t i = 0;
+        verified && i < content.length();
+        ++i
+    ) {
+        if (check.read() !=
+            static_cast<uint8_t>(content[i])) {
+            verified = false;
+        }
+    }
+
+    if (check) {
+        check.close();
+    }
+
+    if (!verified) {
+        SD.remove(staged);
+
+        server.send(
+            500, "text/plain",
+            "Staging verification failed"
+        );
+        return;
+    }
+
+    // Preserve the original before replacing it.
+    if (!SD.rename(path, backup)) {
+        SD.remove(staged);
+
+        server.send(
+            500, "text/plain",
+            "Could not back up original"
+        );
+        return;
+    }
+
+    if (!SD.rename(staged, path)) {
+        // Attempt to restore the original.
+        const bool restored =
+            SD.rename(backup, path);
+
+        Serial.println(
+            restored
+                ? "[STUDIO] ROLLBACK SUCCESS"
+                : "[STUDIO] ROLLBACK FAILED"
+        );
+
+        server.send(
+            500, "text/plain",
+            restored
+                ? "Update failed. Original restored."
+                : "Update failed. Manual SD recovery required."
+        );
+        return;
+    }
+
+    // The new file is now in place.
+    if (!SD.remove(backup)) {
+        Serial.println(
+            "[STUDIO] WARNING: BACKUP CLEANUP FAILED"
+        );
+    }
+
+    Serial.println("[STUDIO] UPDATED: " + path);
+
+    server.send(
+        200, "text/plain",
+        "Updated " + path
+    );
+}
+
+
 } // namespace
 
 void begin() {
@@ -552,6 +802,12 @@ void begin() {
             "Saved to " + path
         );
     });
+
+    server.on(
+        "/api/script/update",
+        HTTP_POST,
+        updateExistingScript
+    );
 
     server.onNotFound([]() {
         server.send(
