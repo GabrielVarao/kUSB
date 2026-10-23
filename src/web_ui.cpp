@@ -630,6 +630,717 @@ void updateExistingScript() {
 }
 
 
+/* =========================================
+   SCRIPT STUDIO - RENAME SCRIPT
+   ========================================= */
+
+void renameExistingScript() {
+    if (
+        safety::getState() != safety::State::DISARMED ||
+        script_executor::isActive()
+    ) {
+        server.send(
+            409,
+            "text/plain",
+            "Renaming requires DISARMED state"
+        );
+        return;
+    }
+
+    if (!sd_storage::ready()) {
+        server.send(
+            503,
+            "text/plain",
+            "SD not ready"
+        );
+        return;
+    }
+
+    if (
+        !server.hasArg("old") ||
+        !server.hasArg("new") ||
+        !server.hasArg("expected")
+    ) {
+        server.send(
+            400,
+            "text/plain",
+            "Missing rename parameters"
+        );
+        return;
+    }
+
+    const String oldName = server.arg("old");
+    const String newName = server.arg("new");
+    const String expected = server.arg("expected");
+
+    if (
+        !validFilename(oldName) ||
+        !validFilename(newName) ||
+        oldName == newName
+    ) {
+        server.send(
+            400,
+            "text/plain",
+            "Invalid rename request"
+        );
+        return;
+    }
+
+    // Prevent renaming the currently selected script.
+    if (script_manager::getSelected() == oldName) {
+        server.send(
+            409,
+            "text/plain",
+            "Cannot rename selected script. Select another script first."
+        );
+        return;
+    }
+
+    if (expected.length() != 8) {
+        server.send(
+            400,
+            "text/plain",
+            "Invalid script version"
+        );
+        return;
+    }
+
+    // Check that the source has not changed.
+    String content;
+    String error;
+
+    if (!sd_storage::loadScript(
+        oldName, content, error
+    )) {
+        server.send(
+            404,
+            "text/plain",
+            "Source script unavailable: " + error
+        );
+        return;
+    }
+
+    if (fingerprintHex(content) != expected) {
+        server.send(
+            409,
+            "text/plain",
+            "Script changed on SD. Reload before renaming."
+        );
+        return;
+    }
+
+    const String oldPath = "/scripts/" + oldName;
+    const String newPath = "/scripts/" + newName;
+
+    // Never overwrite an existing script.
+    if (SD.exists(newPath.c_str())) {
+        server.send(
+            409,
+            "text/plain",
+            "Destination filename already exists"
+        );
+        return;
+    }
+
+    if (!SD.rename(
+        oldPath.c_str(),
+        newPath.c_str()
+    )) {
+        server.send(
+            500,
+            "text/plain",
+            "SD rename failed"
+        );
+        return;
+    }
+
+    Serial.println(
+        "[STUDIO] RENAMED: " +
+        oldName + " -> " + newName
+    );
+
+    server.send(
+        200,
+        "text/plain",
+        "Renamed to " + newName
+    );
+}
+
+
+/* =========================================
+   SCRIPT STUDIO - DUPLICATE SCRIPT
+   ========================================= */
+
+void duplicateExistingScript() {
+    if (
+        safety::getState() != safety::State::DISARMED ||
+        script_executor::isActive()
+    ) {
+        server.send(
+            409, "text/plain",
+            "Duplicating requires DISARMED state"
+        );
+        return;
+    }
+
+    if (!sd_storage::ready()) {
+        server.send(
+            503, "text/plain", "SD not ready"
+        );
+        return;
+    }
+
+    const String source = server.arg("source");
+    const String target = server.arg("target");
+    const String expected = server.arg("expected");
+
+    if (
+        !validFilename(source) ||
+        !validFilename(target) ||
+        source == target ||
+        expected.length() != 8
+    ) {
+        server.send(
+            400, "text/plain",
+            "Invalid duplicate request"
+        );
+        return;
+    }
+
+    String content;
+    String error;
+
+    if (!sd_storage::loadScript(
+        source, content, error
+    )) {
+        server.send(
+            404, "text/plain",
+            "Source unavailable: " + error
+        );
+        return;
+    }
+
+    // Refuse to copy a source that changed
+    // since it was loaded into the editor.
+    if (fingerprintHex(content) != expected) {
+        server.send(
+            409, "text/plain",
+            "Source changed. Reload before duplicating."
+        );
+        return;
+    }
+
+    const String path = "/scripts/" + target;
+
+    if (SD.exists(path)) {
+        server.send(
+            409, "text/plain",
+            "Destination already exists"
+        );
+        return;
+    }
+
+    File file = SD.open(path, FILE_WRITE);
+
+    if (!file) {
+        server.send(
+            500, "text/plain",
+            "Could not create duplicate"
+        );
+        return;
+    }
+
+    const size_t written = file.write(
+        reinterpret_cast<const uint8_t*>(
+            content.c_str()
+        ),
+        content.length()
+    );
+
+    file.flush();
+    file.close();
+
+    if (written != content.length()) {
+        SD.remove(path);
+
+        server.send(
+            500, "text/plain",
+            "Incomplete duplicate"
+        );
+        return;
+    }
+
+    // Verify every copied byte.
+    File check = SD.open(path, FILE_READ);
+
+    bool verified =
+        check &&
+        !check.isDirectory() &&
+        check.size() == content.length();
+
+    for (
+        size_t i = 0;
+        verified && i < content.length();
+        ++i
+    ) {
+        if (
+            check.read() !=
+            static_cast<uint8_t>(content[i])
+        ) {
+            verified = false;
+        }
+    }
+
+    if (check) {
+        check.close();
+    }
+
+    if (!verified) {
+        SD.remove(path);
+
+        server.send(
+            500, "text/plain",
+            "Duplicate verification failed"
+        );
+        return;
+    }
+
+    Serial.println(
+        "[STUDIO] DUPLICATED: " +
+        source + " -> " + target
+    );
+
+    server.send(
+        201, "text/plain",
+        "Duplicated to " + target
+    );
+}
+
+
+/* =========================================
+   SCRIPT STUDIO - RECOVERABLE DELETE
+   ========================================= */
+
+void deleteExistingScript() {
+    if (
+        safety::getState() != safety::State::DISARMED ||
+        script_executor::isActive()
+    ) {
+        server.send(
+            409, "text/plain",
+            "Deleting requires DISARMED state"
+        );
+        return;
+    }
+
+    if (!sd_storage::ready()) {
+        server.send(
+            503, "text/plain",
+            "SD not ready"
+        );
+        return;
+    }
+
+    if (
+        !server.hasArg("name") ||
+        !server.hasArg("expected")
+    ) {
+        server.send(
+            400, "text/plain",
+            "Missing delete parameters"
+        );
+        return;
+    }
+
+    const String name = server.arg("name");
+    const String expected = server.arg("expected");
+
+    if (
+        !validFilename(name) ||
+        expected.length() != 8
+    ) {
+        server.send(
+            400, "text/plain",
+            "Invalid delete request"
+        );
+        return;
+    }
+
+    // Never delete a script currently selected
+    // for execution.
+    if (script_manager::getSelected() == name) {
+        server.send(
+            409, "text/plain",
+            "Cannot delete selected script"
+        );
+        return;
+    }
+
+    String content;
+    String error;
+
+    if (!sd_storage::loadScript(
+        name, content, error
+    )) {
+        server.send(
+            404, "text/plain",
+            "Script unavailable: " + error
+        );
+        return;
+    }
+
+    // Check that the file hasn't changed
+    // since it was loaded into Script Studio.
+    if (fingerprintHex(content) != expected) {
+        server.send(
+            409, "text/plain",
+            "Script changed. Reload before deleting."
+        );
+        return;
+    }
+
+    // Create the recovery directory if needed.
+    if (!SD.exists("/deleted")) {
+        if (!SD.mkdir("/deleted")) {
+            server.send(
+                500, "text/plain",
+                "Could not create recovery directory"
+            );
+            return;
+        }
+    }
+
+    File recoveryDir = SD.open("/deleted");
+
+    if (!recoveryDir || !recoveryDir.isDirectory()) {
+        if (recoveryDir) {
+            recoveryDir.close();
+        }
+
+        server.send(
+            500, "text/plain",
+            "Recovery directory unavailable"
+        );
+        return;
+    }
+
+    recoveryDir.close();
+
+    const String source = "/scripts/" + name;
+    const String destination = "/deleted/" + name;
+
+    // Never overwrite an existing recovery copy.
+    if (SD.exists(destination.c_str())) {
+        server.send(
+            409, "text/plain",
+            "Recovery copy already exists"
+        );
+        return;
+    }
+
+    // Rename within the same SD filesystem.
+    // No permanent file removal is performed.
+    if (!SD.rename(
+        source.c_str(),
+        destination.c_str()
+    )) {
+        server.send(
+            500, "text/plain",
+            "Could not move script to recovery"
+        );
+        return;
+    }
+
+    Serial.println(
+        "[STUDIO] DELETED TO RECOVERY: " +
+        source + " -> " + destination
+    );
+
+    server.send(
+        200, "text/plain",
+        "Moved to recovery: " + name
+    );
+}
+
+
+
+
+/* =========================================
+   SCRIPT STUDIO - RECOVERY LIBRARY
+   ========================================= */
+
+void sendDeletedScripts() {
+    if (
+        safety::getState() != safety::State::DISARMED ||
+        script_executor::isActive()
+    ) {
+        server.send(
+            409,
+            "application/json",
+            "{\"error\":\"DISARM_REQUIRED\"}"
+        );
+        return;
+    }
+
+    if (!sd_storage::ready()) {
+        server.send(
+            503,
+            "application/json",
+            "{\"error\":\"SD_NOT_READY\"}"
+        );
+        return;
+    }
+
+    File directory = SD.open("/deleted");
+
+    if (!directory) {
+        // No files have been deleted yet.
+        server.send(
+            200,
+            "application/json",
+            "{\"scripts\":[],\"truncated\":false}"
+        );
+        return;
+    }
+
+    if (!directory.isDirectory()) {
+        directory.close();
+
+        server.send(
+            500,
+            "application/json",
+            "{\"error\":\"INVALID_RECOVERY_DIRECTORY\"}"
+        );
+        return;
+    }
+
+    String json = "{\"scripts\":[";
+
+    size_t listed = 0;
+    size_t scanned = 0;
+
+    File entry = directory.openNextFile();
+
+    while (
+        entry &&
+        listed < MAX_LISTED_SCRIPTS &&
+        scanned < MAX_SCANNED_ENTRIES
+    ) {
+        ++scanned;
+
+        if (!entry.isDirectory()) {
+            String name = String(entry.name());
+
+            int slash = name.lastIndexOf('/');
+
+            if (slash >= 0) {
+                name = name.substring(slash + 1);
+            }
+
+            const size_t size = entry.size();
+
+            if (
+                validFilename(name) &&
+                size > 0 &&
+                size <= MAX_SCRIPT_BYTES
+            ) {
+                if (listed > 0) {
+                    json += ",";
+                }
+
+                json += "{\"name\":\"";
+                json += name;
+                json += "\",\"size\":";
+                json += String(
+                    static_cast<unsigned long>(size)
+                );
+                json += "}";
+
+                ++listed;
+            }
+        }
+
+        entry.close();
+        entry = directory.openNextFile();
+    }
+
+    const bool truncated = static_cast<bool>(entry);
+
+    if (entry) {
+        entry.close();
+    }
+
+    directory.close();
+
+    json += "],\"truncated\":";
+    json += truncated ? "true" : "false";
+    json += "}";
+
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", json);
+}
+
+/* =========================================
+   SCRIPT STUDIO - RESTORE DELETED SCRIPT
+   ========================================= */
+
+void restoreDeletedScript() {
+    if (
+        safety::getState() != safety::State::DISARMED ||
+        script_executor::isActive()
+    ) {
+        server.send(
+            409,
+            "text/plain",
+            "Restoring requires DISARMED state"
+        );
+        return;
+    }
+
+    if (!sd_storage::ready()) {
+        server.send(
+            503,
+            "text/plain",
+            "SD not ready"
+        );
+        return;
+    }
+
+    if (!server.hasArg("name")) {
+        server.send(
+            400,
+            "text/plain",
+            "Missing filename"
+        );
+        return;
+    }
+
+    const String name = server.arg("name");
+
+    if (!validFilename(name)) {
+        server.send(
+            400,
+            "text/plain",
+            "Invalid filename"
+        );
+        return;
+    }
+
+    const String source = "/deleted/" + name;
+    const String destination = "/scripts/" + name;
+
+    // Never overwrite an existing script.
+    if (SD.exists(destination.c_str())) {
+        server.send(
+            409,
+            "text/plain",
+            "A script with this filename already exists"
+        );
+        return;
+    }
+
+    File file = SD.open(source.c_str(), FILE_READ);
+
+    if (!file || file.isDirectory()) {
+        if (file) {
+            file.close();
+        }
+
+        server.send(
+            404,
+            "text/plain",
+            "Recovery file not found"
+        );
+        return;
+    }
+
+    const size_t size = file.size();
+
+    if (size == 0 || size > MAX_SCRIPT_BYTES) {
+        file.close();
+
+        server.send(
+            413,
+            "text/plain",
+            "Invalid recovery file size"
+        );
+        return;
+    }
+
+    String content;
+
+    if (!content.reserve(size)) {
+        file.close();
+
+        server.send(
+            500,
+            "text/plain",
+            "Insufficient memory"
+        );
+        return;
+    }
+
+    while (file.available()) {
+        const int value = file.read();
+
+        if (value < 0) {
+            break;
+        }
+
+        content += static_cast<char>(value);
+    }
+
+    file.close();
+
+    if (content.length() != size) {
+        server.send(
+            500,
+            "text/plain",
+            "Could not read complete recovery file"
+        );
+        return;
+    }
+
+    // Validate the recovered script.
+    script_validator::Result result;
+
+    if (!script_validator::validate(content, result)) {
+        server.send(
+            422,
+            "text/plain",
+            "Recovery validation failed at line " +
+                String(result.errorLine) +
+                ": " + result.error
+        );
+        return;
+    }
+
+    // Restore the script into the active library.
+    if (!SD.rename(
+        source.c_str(),
+        destination.c_str()
+    )) {
+        server.send(
+            500,
+            "text/plain",
+            "SD restore failed"
+        );
+        return;
+    }
+
+    Serial.println(
+        "[STUDIO] RESTORED: " +
+        source + " -> " + destination
+    );
+
+    server.send(
+        200,
+        "text/plain",
+        "Restored " + name
+    );
+}
+
+
 } // namespace
 
 void begin() {
@@ -807,6 +1518,36 @@ void begin() {
         "/api/script/update",
         HTTP_POST,
         updateExistingScript
+    );
+
+    server.on(
+        "/api/script/rename",
+        HTTP_POST,
+        renameExistingScript
+    );
+
+    server.on(
+        "/api/script/duplicate",
+        HTTP_POST,
+        duplicateExistingScript
+    );
+
+    server.on(
+        "/api/script/delete",
+        HTTP_POST,
+        deleteExistingScript
+    );
+
+    server.on(
+        "/api/deleted",
+        HTTP_GET,
+        sendDeletedScripts
+    );
+
+    server.on(
+        "/api/script/restore",
+        HTTP_POST,
+        restoreDeletedScript
     );
 
     server.onNotFound([]() {

@@ -617,6 +617,17 @@ footer {
 #kb-update-sd:hover {
   background: #423629;
 }
+/* Recoverable delete action */
+
+#kb-delete-sd {
+  color: #e18c83;
+  border-color: #75413d;
+}
+
+#kb-delete-sd:hover {
+  background: #462a29;
+  border-color: #d37369;
+}
 @media (max-width: 560px) {
   .grid {
     grid-template-columns: 1fr;

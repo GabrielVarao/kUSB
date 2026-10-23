@@ -1293,3 +1293,613 @@ setInterval(refreshScripts, 5000);
     initializeUpdater();
   }
 })();
+
+
+/* =========================================
+   kUSB SCRIPT STUDIO - RENAME v0.4
+   ========================================= */
+
+(() => {
+  "use strict";
+
+  const encoder = new TextEncoder();
+
+  function fingerprint(text) {
+    let hash = 0x811c9dc5;
+
+    for (const byte of encoder.encode(text)) {
+      hash ^= byte;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+
+    return hash.toString(16).padStart(8, "0");
+  }
+
+  function initializeRename() {
+    const button =
+      document.getElementById("kb-rename-sd");
+
+    const filename =
+      document.getElementById("kb-filename");
+
+    const message =
+      document.getElementById("kb-message");
+
+    if (!button || !filename || !message) {
+      return;
+    }
+
+    function report(text, success) {
+      message.textContent = text;
+      message.dataset.kind = success
+        ? "success"
+        : "error";
+    }
+
+    button.addEventListener("click", async () => {
+      const studio = window.kusbStudio;
+
+      if (!studio) {
+        report("Studio unavailable.", false);
+        return;
+      }
+
+      const baseline = studio.getBaseline();
+
+      // Only rename a script opened from microSD.
+      if (
+        baseline.source !== "sd" ||
+        baseline.name !== filename.value.trim()
+      ) {
+        report(
+          "Open a script from Device Library first.",
+          false
+        );
+        return;
+      }
+
+      if (studio.hasUnsavedChanges()) {
+        report(
+          "Save or discard your unsaved changes first.",
+          false
+        );
+        return;
+      }
+
+      const entered = prompt(
+        "Enter the new script filename:",
+        baseline.name
+      );
+
+      if (entered === null) {
+        return;
+      }
+
+      const newName = entered.trim();
+
+      const valid =
+        newName.length <= 40 &&
+        /^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(duck|txt)$/.test(newName) &&
+        !newName.includes("..");
+
+      if (!valid) {
+        report(
+          "Invalid filename. Use a safe .duck or .txt name.",
+          false
+        );
+        return;
+      }
+
+      if (newName === baseline.name) {
+        report("Filename has not changed.", false);
+        return;
+      }
+
+      if (!confirm(
+        `Rename ${baseline.name} to ${newName}?`
+      )) {
+        return;
+      }
+
+      button.disabled = true;
+      report("Renaming script...", true);
+
+      try {
+        const version =
+          fingerprint(baseline.original);
+
+        const params = new URLSearchParams({
+          old: baseline.name,
+          new: newName,
+          expected: version
+        });
+
+        const response = await fetch(
+          `/api/script/rename?${params}`,
+          {
+            method: "POST"
+          }
+        );
+
+        const result = await response.text();
+
+        report(result, response.ok);
+
+        if (response.ok) {
+          // Open the renamed script to refresh
+          // the editor's original-file baseline.
+          filename.value = newName;
+
+          document
+            .getElementById("kb-load-sd")
+            ?.click();
+
+          document
+            .getElementById("kb-refresh-library")
+            ?.click();
+        }
+
+      } catch (error) {
+        report(
+          "Rename failed: " + error.message,
+          false
+        );
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      initializeRename
+    );
+  } else {
+    initializeRename();
+  }
+})();
+
+
+/* =========================================
+   kUSB SCRIPT STUDIO - DUPLICATE v0.5
+   ========================================= */
+
+(() => {
+  "use strict";
+
+  function fingerprint(text) {
+    let hash = 0x811c9dc5;
+
+    for (const byte of new TextEncoder().encode(text)) {
+      hash ^= byte;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+
+    return hash.toString(16).padStart(8, "0");
+  }
+
+  function initializeDuplicate() {
+    const button =
+      document.getElementById("kb-duplicate-sd");
+
+    const filename =
+      document.getElementById("kb-filename");
+
+    const message =
+      document.getElementById("kb-message");
+
+    if (!button || !filename || !message) return;
+
+    function report(text, success) {
+      message.textContent = text;
+      message.dataset.kind = success
+        ? "success"
+        : "error";
+    }
+
+    button.addEventListener("click", async () => {
+      const studio = window.kusbStudio;
+
+      if (!studio) {
+        report("Studio unavailable.", false);
+        return;
+      }
+
+      const original = studio.getBaseline();
+
+      if (
+        original.source !== "sd" ||
+        original.name !== filename.value.trim()
+      ) {
+        report(
+          "Load an existing script from microSD first.",
+          false
+        );
+        return;
+      }
+
+      if (studio.hasUnsavedChanges()) {
+        report(
+          "Save or discard unsaved changes first.",
+          false
+        );
+        return;
+      }
+
+      const entered = prompt(
+        "Filename for the duplicate:",
+        original.name.replace(
+          /\.(duck|txt)$/,
+          "_copy.$1"
+        )
+      );
+
+      if (entered === null) return;
+
+      const target = entered.trim();
+
+      if (
+        target.length > 40 ||
+        target.includes("..") ||
+        !/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(duck|txt)$/.test(target) ||
+        target === original.name
+      ) {
+        report("Invalid duplicate filename.", false);
+        return;
+      }
+
+      if (!confirm(
+        `Duplicate ${original.name} as ${target}?`
+      )) {
+        return;
+      }
+
+      button.disabled = true;
+      report("Duplicating script...", true);
+
+      try {
+        const params = new URLSearchParams({
+          source: original.name,
+          target,
+          expected: fingerprint(original.original)
+        });
+
+        const response = await fetch(
+          `/api/script/duplicate?${params}`,
+          { method: "POST" }
+        );
+
+        const result = await response.text();
+
+        if (!response.ok) {
+          report(result, false);
+          return;
+        }
+
+        // Open the new duplicate in the editor.
+        filename.value = target;
+
+        const loadButton =
+          document.getElementById("kb-load-sd");
+
+        loadButton?.click();
+
+        document
+          .getElementById("kb-refresh-library")
+          ?.click();
+
+        report(result, true);
+
+      } catch (error) {
+        report(
+          "Duplicate failed: " + error.message,
+          false
+        );
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      initializeDuplicate
+    );
+  } else {
+    initializeDuplicate();
+  }
+})();
+
+/* =========================================
+   kUSB SCRIPT STUDIO - DELETE v0.6
+   ========================================= */
+
+(() => {
+  "use strict";
+
+  function fingerprint(text) {
+    let hash = 0x811c9dc5;
+
+    for (const byte of new TextEncoder().encode(text)) {
+      hash ^= byte;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+
+    return hash.toString(16).padStart(8, "0");
+  }
+
+  function initializeDelete() {
+    const button =
+      document.getElementById("kb-delete-sd");
+
+    const filename =
+      document.getElementById("kb-filename");
+
+    const message =
+      document.getElementById("kb-message");
+
+    if (!button || !filename || !message) {
+      return;
+    }
+
+    function report(text, success) {
+      message.textContent = text;
+      message.dataset.kind =
+        success ? "success" : "error";
+    }
+
+    button.addEventListener("click", async () => {
+      const studio = window.kusbStudio;
+
+      if (!studio) {
+        report("Studio unavailable.", false);
+        return;
+      }
+
+      const original = studio.getBaseline();
+
+      // Only allow deleting scripts loaded from SD.
+      if (
+        original.source !== "sd" ||
+        original.name !== filename.value.trim()
+      ) {
+        report(
+          "Open an existing SD script first.",
+          false
+        );
+        return;
+      }
+
+      if (studio.hasUnsavedChanges()) {
+        report(
+          "Save or discard unsaved changes first.",
+          false
+        );
+        return;
+      }
+
+      // Require the exact filename as confirmation.
+      const confirmation = prompt(
+        `Type "${original.name}" to confirm deletion:`
+      );
+
+      if (confirmation === null) {
+        return;
+      }
+
+      if (confirmation !== original.name) {
+        report(
+          "Deletion cancelled: filename does not match.",
+          false
+        );
+        return;
+      }
+
+      if (!confirm(
+        `Move ${original.name} into the recovery folder?`
+      )) {
+        return;
+      }
+
+      button.disabled = true;
+      report("Moving script to recovery...", true);
+
+      try {
+        const params = new URLSearchParams({
+          name: original.name,
+          expected: fingerprint(original.original)
+        });
+
+        const response = await fetch(
+          `/api/script/delete?${params}`,
+          {
+            method: "POST"
+          }
+        );
+
+        const result = await response.text();
+
+        if (!response.ok) {
+          report(result, false);
+          return;
+        }
+
+        // Reset editor after successful deletion.
+        document
+          .getElementById("kb-new")
+          ?.click();
+
+        // Refresh the Device Library.
+        document
+          .getElementById("kb-refresh-library")
+          ?.click();
+
+        report(result, true);
+
+      } catch (error) {
+        report(
+          "Delete failed: " + error.message,
+          false
+        );
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      initializeDelete
+    );
+  } else {
+    initializeDelete();
+  }
+})();
+
+
+/* =========================================
+   kUSB SCRIPT STUDIO - RECOVERY v0.7
+   ========================================= */
+
+(() => {
+  "use strict";
+
+  function initializeRecovery() {
+    const container =
+      document.getElementById("kb-recovery-library");
+
+    const refreshButton =
+      document.getElementById("kb-refresh-recovery");
+
+    const message =
+      document.getElementById("kb-message");
+
+    if (!container || !refreshButton || !message) {
+      return;
+    }
+
+    function report(text, success) {
+      message.textContent = text;
+      message.dataset.kind =
+        success ? "success" : "error";
+    }
+
+    async function refreshRecovery() {
+      refreshButton.disabled = true;
+      container.textContent = "Loading recovery...";
+
+      try {
+        const response = await fetch("/api/deleted", {
+          cache: "no-store"
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        if (!Array.isArray(data.scripts)) {
+          throw new Error("Invalid recovery response");
+        }
+
+        container.replaceChildren();
+
+        if (data.scripts.length === 0) {
+          const empty = document.createElement("div");
+
+          empty.className = "kb-library-empty";
+          empty.textContent = "No deleted scripts";
+
+          container.appendChild(empty);
+          return;
+        }
+
+        for (const script of data.scripts) {
+          const button = document.createElement("button");
+
+          button.type = "button";
+          button.textContent =
+            `Restore ${script.name} (${script.size} B)`;
+
+          button.addEventListener("click", async () => {
+            if (!confirm(
+              `Restore ${script.name} to the Device Library?`
+            )) {
+              return;
+            }
+
+            button.disabled = true;
+
+            try {
+              const response = await fetch(
+                "/api/script/restore?name=" +
+                  encodeURIComponent(script.name),
+                {
+                  method: "POST"
+                }
+              );
+
+              const result = await response.text();
+
+              report(result, response.ok);
+
+              if (response.ok) {
+                await refreshRecovery();
+
+                document
+                  .getElementById("kb-refresh-library")
+                  ?.click();
+              }
+            } catch (error) {
+              report(
+                "Restore failed: " + error.message,
+                false
+              );
+            } finally {
+              button.disabled = false;
+            }
+          });
+
+          container.appendChild(button);
+        }
+
+        if (data.truncated) {
+          const notice = document.createElement("div");
+
+          notice.className = "kb-library-empty";
+          notice.textContent =
+            "Only part of the recovery library is shown.";
+
+          container.appendChild(notice);
+        }
+
+      } catch (error) {
+        container.textContent =
+          `Recovery unavailable: ${error.message}`;
+
+      } finally {
+        refreshButton.disabled = false;
+      }
+    }
+
+    refreshButton.addEventListener(
+      "click",
+      refreshRecovery
+    );
+
+    refreshRecovery();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      initializeRecovery
+    );
+  } else {
+    initializeRecovery();
+  }
+})();
