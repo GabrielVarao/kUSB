@@ -103,4 +103,115 @@
     </footer>
   </main>
 </body>
+
+<section class="kb-studio" id="kb-studio">
+  <div class="kb-studio-heading">
+    <div>
+      <div class="kb-eyebrow">DEVELOPMENT / DUCKSCRIPT</div>
+      <h2>Script Studio</h2>
+      <p>Create, edit and validate kUSB scripts.</p>
+    </div>
+    <span class="kb-version">EDITOR 0.1</span>
+  </div>
+
+  <div class="kb-studio-toolbar">
+    <label class="kb-file-label" for="kb-filename">
+      Filename
+    </label>
+    <input
+      id="kb-filename"
+      value="new_script.duck"
+      spellcheck="false"
+      maxlength="40"
+    />
+
+    <button id="kb-new" type="button">New</button>
+    <button id="kb-import" type="button">Import file</button>
+    <button id="kb-load-sd" type="button">Load from SD</button>
+
+    <input
+      id="kb-file-picker"
+      type="file"
+      accept=".duck,.txt"
+      hidden
+    />
+  </div>
+
+  <div class="kb-studio-body">
+    <div class="kb-editor-column">
+      <div class="kb-editor-topbar">
+        <span>DUCKSCRIPT EDITOR</span>
+        <span id="kb-metrics">1 line / 0 bytes</span>
+      </div>
+
+      <div class="kb-code-editor">
+        <pre id="kb-lines" aria-hidden="true">1</pre>
+        <textarea
+          id="kb-code"
+          spellcheck="false"
+          wrap="off"
+          aria-label="DuckScript source code"
+          placeholder="REM My first script"
+        ></textarea>
+      </div>
+    </div>
+
+    <aside class="kb-builder">
+      <div class="kb-builder-heading">COMMAND BUILDER</div>
+
+      <label for="kb-command">Command</label>
+      <select id="kb-command">
+        <option value="STRING">STRING</option>
+        <option value="STRINGLN">STRINGLN</option>
+        <option value="DELAY">DELAY</option>
+        <option value="WAIT">WAIT</option>
+        <option value="DEFAULT_DELAY">DEFAULT_DELAY</option>
+        <option value="ENTER">ENTER</option>
+        <option value="REM">REM</option>
+      </select>
+
+      <label for="kb-argument">Value</label>
+      <input
+        id="kb-argument"
+        placeholder="Hello from kUSB"
+      />
+
+      <button id="kb-add-command" type="button">
+        + Add command
+      </button>
+
+      <div class="kb-builder-divider"></div>
+
+      <label for="kb-drafts">Saved browser drafts</label>
+      <select id="kb-drafts">
+        <option value="">Choose a draft</option>
+      </select>
+
+      <button id="kb-load-draft" type="button">
+        Open draft
+      </button>
+
+      <p class="kb-builder-note">
+        Browser drafts are not saved to the ESP32 SD card.
+      </p>
+    </aside>
+  </div>
+
+  <div class="kb-studio-actions">
+    <button id="kb-validate" type="button">
+      Validate script
+    </button>
+    <button id="kb-save-draft" type="button">
+      Save browser draft
+    </button>
+    <button id="kb-download" type="button" class="kb-primary">
+      Download .duck
+    </button>
+  </div>
+
+  <div id="kb-message" class="kb-message" role="status">
+    Editor ready.
+  </div>
+</section>
+
 </html>

@@ -115,7 +115,9 @@ bool parseLine(
 
     if (
         keyword == "DELAY" ||
-        keyword == "DEFAULT_DELAY"
+        keyword == "WAIT" ||
+        keyword == "DEFAULT_DELAY" ||
+        keyword == "DEFAULTDELAY"
     ) {
         uint32_t delayMs = 0;
 
@@ -124,7 +126,11 @@ bool parseLine(
             return false;
         }
 
-        output.type = keyword == "DELAY"
+        const bool isNormalDelay = 
+            keyword == "DELAY" ||
+            keyword == "WAIT"; 
+        
+        output.type = isNormalDelay
             ? CommandType::DELAY
             : CommandType::DEFAULT_DELAY;
 

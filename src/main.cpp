@@ -11,6 +11,7 @@
 #include "web_ui.h"
 #include "status_led.h"
 #include "oled_status.h"
+#include "hid_usb.h"
 
 using namespace kusb;
 
@@ -283,6 +284,7 @@ void setup() {
     delay(1500);
 
     hid_mock::initialize();
+    hid_usb::printStatus();
     safety::initialize();
     status_led::initialize();
     script_executor::initialize();

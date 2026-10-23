@@ -173,7 +173,9 @@ function renderScriptPreview(content, errorLine = 0) {
         "STRING",
         "STRINGLN",
         "DELAY",
+        "WAIT",
         "DEFAULT_DELAY",
+        "DEfAULTDELAY",
         "ENTER"
       ]);
 
@@ -422,3 +424,484 @@ refreshScripts();
 
 setInterval(refreshStatus, 1500);
 setInterval(refreshScripts, 5000);
+
+
+
+/* =========================================
+   kUSB SCRIPT STUDIO v0.1
+   Browser-only editing and draft storage.
+   No remote script execution or SD writes.
+   ========================================= */
+
+(() => {
+  "use strict";
+
+  const DRAFT_PREFIX = "kusb.script-studio.";
+  const MAX_BYTES = 4096;
+  const MAX_LINES = 64;
+  const MAX_LINE_BYTES = 160;
+
+  const encoder = new TextEncoder();
+
+  function initializeStudio() {
+    const root = document.getElementById("kb-studio");
+    if (!root) return;
+
+    const el = id => document.getElementById(id);
+
+    const code = el("kb-code");
+    const lines = el("kb-lines");
+    const filename = el("kb-filename");
+    const metrics = el("kb-metrics");
+    const message = el("kb-message");
+    const picker = el("kb-file-picker");
+    const command = el("kb-command");
+    const argument = el("kb-argument");
+    const drafts = el("kb-drafts");
+
+    const byteLength = value =>
+      encoder.encode(value).length;
+
+    function safeFilename(value) {
+      return (
+        value.length <= 40 &&
+        /^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(duck|txt)$/i
+          .test(value) &&
+        !value.includes("..")
+      );
+    }
+
+    function report(text, success = true) {
+      message.textContent = text;
+      message.dataset.kind = success
+        ? "success"
+        : "error";
+    }
+
+    function refreshEditor() {
+      const value = code.value;
+      const count = value.split("\n").length;
+      const bytes = byteLength(value);
+
+      lines.textContent =
+        Array.from(
+          { length: count },
+          (_, i) => i + 1
+        ).join("\n");
+
+      metrics.textContent =
+        `${count}/${MAX_LINES} lines / ` +
+        `${bytes}/${MAX_BYTES} bytes`;
+    }
+
+    function setScript(name, text) {
+      if (!safeFilename(name)) {
+        report("Invalid script filename.", false);
+        return false;
+      }
+
+      if (byteLength(text) > MAX_BYTES) {
+        report("Script exceeds 4096 bytes.", false);
+        return false;
+      }
+
+      filename.value = name;
+      code.value = text.replace(/\r\n/g, "\n");
+
+      refreshEditor();
+      report(`Loaded ${name}`);
+
+      return true;
+    }
+
+    function validateScript() {
+      const text = code.value.replace(/\r\n/g, "\n");
+      const sourceLines = text.split("\n");
+
+      if (!safeFilename(filename.value.trim())) {
+        return {
+          valid: false,
+          detail: "Invalid filename. Use a safe .duck or .txt name."
+        };
+      }
+
+      if (byteLength(text) > MAX_BYTES) {
+        return {
+          valid: false,
+          detail: `Script exceeds ${MAX_BYTES} bytes.`
+        };
+      }
+
+      // Ignore one final empty entry caused by
+      // a trailing newline.
+      const checkedLines = [...sourceLines];
+
+      if (
+        checkedLines.length > 1 &&
+        checkedLines[checkedLines.length - 1] === ""
+      ) {
+        checkedLines.pop();
+      }
+
+      if (checkedLines.length > MAX_LINES) {
+        return {
+          valid: false,
+          detail: `Script exceeds ${MAX_LINES} lines.`
+        };
+      }
+
+      for (let i = 0; i < checkedLines.length; i++) {
+        const raw = checkedLines[i];
+        const line = raw.trim();
+        const lineNumber = i + 1;
+
+        if (byteLength(raw) > MAX_LINE_BYTES) {
+          return {
+            valid: false,
+            detail: `Line ${lineNumber}: Line too long.`
+          };
+        }
+
+        if (!line) continue;
+
+        if (
+          /^REM(?:\s|$)/i.test(line) ||
+          line.startsWith("//")
+        ) {
+          continue;
+        }
+
+        const parsed = line.match(
+          /^([A-Za-z_]+)(?:\s+(.*))?$/
+        );
+
+        if (!parsed) {
+          return {
+            valid: false,
+            detail: `Line ${lineNumber}: Invalid command syntax.`
+          };
+        }
+
+        const keyword = parsed[1].toUpperCase();
+        const value = parsed[2];
+
+        if (
+          keyword === "STRING" ||
+          keyword === "STRINGLN"
+        ) {
+          if (value === undefined || value.length === 0) {
+            return {
+              valid: false,
+              detail: `Line ${lineNumber}: Missing text.`
+            };
+          }
+          continue;
+        }
+
+        if (keyword === "ENTER") {
+          if (value !== undefined && value.trim()) {
+            return {
+              valid: false,
+              detail: `Line ${lineNumber}: ENTER takes no argument.`
+            };
+          }
+          continue;
+        }
+
+        if ([
+          "DELAY",
+          "WAIT",
+          "DEFAULT_DELAY",
+          "DEFAULTDELAY"
+        ].includes(keyword)) {
+          if (
+            value === undefined ||
+            !/^\d+$/.test(value.trim()) ||
+            Number(value) > 60000
+          ) {
+            return {
+              valid: false,
+              detail:
+                `Line ${lineNumber}: Invalid delay (0-60000 ms).`
+            };
+          }
+          continue;
+        }
+
+        return {
+          valid: false,
+          detail:
+            `Line ${lineNumber}: Unsupported command: ${keyword}`
+        };
+      }
+
+      return {
+        valid: true,
+        detail:
+          `Quick check passed: ${checkedLines.length} lines, ` +
+          `${byteLength(text)} bytes. ` +
+          `Device preflight is still required.`
+      };
+    }
+
+    function refreshDrafts() {
+      drafts.replaceChildren();
+
+      const placeholder =
+        new Option("Choose a draft", "");
+
+      drafts.add(placeholder);
+
+      try {
+        const names = [];
+
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+
+          if (key && key.startsWith(DRAFT_PREFIX)) {
+            names.push(key.slice(DRAFT_PREFIX.length));
+          }
+        }
+
+        names.sort();
+
+        for (const name of names) {
+          drafts.add(new Option(name, name));
+        }
+      } catch {
+        report("Browser storage is unavailable.", false);
+      }
+    }
+
+    code.addEventListener("input", refreshEditor);
+
+    code.addEventListener("scroll", () => {
+      lines.scrollTop = code.scrollTop;
+    });
+
+    el("kb-new").addEventListener("click", () => {
+      filename.value = "new_script.duck";
+      code.value = "REM New kUSB script\n";
+      refreshEditor();
+      report("New script created.");
+      code.focus();
+    });
+
+    el("kb-import").addEventListener("click", () => {
+      picker.click();
+    });
+
+    picker.addEventListener("change", async () => {
+      const file = picker.files[0];
+      if (!file) return;
+
+      try {
+        const text = await file.text();
+        setScript(file.name, text);
+      } catch (error) {
+        report(`Import failed: ${error.message}`, false);
+      }
+
+      picker.value = "";
+    });
+
+    el("kb-load-sd").addEventListener(
+      "click",
+      async () => {
+        const name = filename.value.trim();
+
+        if (!safeFilename(name)) {
+          report("Enter a valid SD script filename.", false);
+          return;
+        }
+
+        try {
+          const response = await fetch(
+            `/api/script?name=${encodeURIComponent(name)}`,
+            { cache: "no-store" }
+          );
+
+          if (!response.ok) {
+            throw new Error(
+              `Device returned HTTP ${response.status}`
+            );
+          }
+
+          let text = await response.text();
+
+          const contentType =
+            response.headers.get("content-type") || "";
+
+          if (contentType.includes("application/json")) {
+            const result = JSON.parse(text);
+
+            if (typeof result === "string") {
+              text = result;
+            } else {
+              text =
+                result.content ??
+                result.script ??
+                result.source ??
+                result.text;
+            }
+
+            if (typeof text !== "string") {
+              throw new Error(
+                "Unknown script response format"
+              );
+            }
+          }
+
+          setScript(name, text);
+        } catch (error) {
+          report(`SD load failed: ${error.message}`, false);
+        }
+      }
+    );
+
+    el("kb-add-command").addEventListener(
+      "click",
+      () => {
+        const keyword = command.value;
+        const value = argument.value;
+
+        let line = keyword;
+
+        if (keyword !== "ENTER") {
+          if (!value.length) {
+            report("Enter a command value.", false);
+            return;
+          }
+
+          line += ` ${value}`;
+        }
+
+        const separator =
+          code.value.length &&
+          !code.value.endsWith("\n")
+            ? "\n"
+            : "";
+
+        code.value += separator + line + "\n";
+
+        argument.value = "";
+        refreshEditor();
+        report(`Added ${keyword}`);
+        code.focus();
+      }
+    );
+
+    el("kb-validate").addEventListener(
+      "click",
+      () => {
+        const result = validateScript();
+        report(result.detail, result.valid);
+      }
+    );
+
+    el("kb-save-draft").addEventListener(
+      "click",
+      () => {
+        const name = filename.value.trim();
+
+        if (!safeFilename(name)) {
+          report("Invalid filename.", false);
+          return;
+        }
+
+        try {
+          localStorage.setItem(
+            DRAFT_PREFIX + name,
+            code.value
+          );
+
+          refreshDrafts();
+          report(`Browser draft saved: ${name}`);
+        } catch {
+          report("Could not save browser draft.", false);
+        }
+      }
+    );
+
+    el("kb-load-draft").addEventListener(
+      "click",
+      () => {
+        const name = drafts.value;
+        if (!name) return;
+
+        try {
+          const text = localStorage.getItem(
+            DRAFT_PREFIX + name
+          );
+
+          if (text === null) {
+            report("Draft not found.", false);
+            return;
+          }
+
+          setScript(name, text);
+        } catch {
+          report("Could not open browser draft.", false);
+        }
+      }
+    );
+
+    el("kb-download").addEventListener(
+      "click",
+      () => {
+        const name = filename.value.trim();
+
+        if (!safeFilename(name)) {
+          report("Invalid filename.", false);
+          return;
+        }
+
+        if (byteLength(code.value) > MAX_BYTES) {
+          report("Script exceeds 4096 bytes.", false);
+          return;
+        }
+
+        const blob = new Blob(
+          [code.value],
+          { type: "text/plain;charset=utf-8" }
+        );
+
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+
+        link.href = url;
+        link.download = name;
+
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        setTimeout(() => {
+          URL.revokeObjectURL(url);
+        }, 1000);
+
+        report(`Downloaded ${name}`);
+      }
+    );
+
+    setScript(
+      "new_script.duck",
+      "REM kUSB demonstration\n" +
+      "DEFAULT_DELAY 100\n" +
+      "STRING Hello from kUSB\n" +
+      "DELAY 500\n" +
+      "STRINGLN Script complete\n"
+    );
+
+    refreshDrafts();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener(
+      "DOMContentLoaded",
+      initializeStudio
+    );
+  } else {
+    initializeStudio();
+  }
+})();

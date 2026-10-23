@@ -314,6 +314,263 @@ footer {
     background: var(--panel);
 }
 
+
+
+/* =========================================
+   kUSB SCRIPT STUDIO
+   ========================================= */
+
+.kb-studio {
+  max-width: 1160px;
+  margin: 32px auto;
+  padding: 24px;
+  color: #d9dee2;
+  background: #22282d;
+  border: 1px solid #41494e;
+  border-radius: 8px;
+  font-family: inherit;
+}
+
+.kb-studio * {
+  box-sizing: border-box;
+}
+
+.kb-studio-heading,
+.kb-studio-toolbar,
+.kb-editor-topbar,
+.kb-studio-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kb-studio-heading {
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+
+.kb-studio h2 {
+  margin: 4px 0;
+  color: #f0f2f3;
+  font-size: 24px;
+  letter-spacing: -0.5px;
+}
+
+.kb-studio p {
+  margin: 4px 0;
+  color: #98a2a9;
+  font-size: 13px;
+}
+
+.kb-eyebrow,
+.kb-version,
+.kb-editor-topbar,
+.kb-builder-heading {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.3px;
+  color: #db9a5a;
+}
+
+.kb-version {
+  padding: 7px 10px;
+  border: 1px solid #5c503f;
+  white-space: nowrap;
+}
+
+.kb-studio-toolbar {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.kb-studio button,
+.kb-studio input,
+.kb-studio select {
+  border: 1px solid #49535a;
+  border-radius: 4px;
+  background: #30383e;
+  color: #e4e8eb;
+  font: inherit;
+  font-size: 12px;
+}
+
+.kb-studio button {
+  padding: 10px 13px;
+  cursor: pointer;
+}
+
+.kb-studio button:hover {
+  border-color: #d89a5b;
+}
+
+.kb-studio button:focus-visible,
+.kb-studio input:focus-visible,
+.kb-studio select:focus-visible,
+.kb-code-editor textarea:focus-visible {
+  outline: 2px solid #d89a5b;
+  outline-offset: 1px;
+}
+
+.kb-studio input,
+.kb-studio select {
+  padding: 10px;
+  min-width: 0;
+}
+
+.kb-file-label {
+  font-size: 11px;
+  color: #9eaab2;
+}
+
+#kb-filename {
+  width: 190px;
+  font-family: monospace;
+}
+
+.kb-studio-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 230px;
+  gap: 14px;
+}
+
+.kb-editor-column {
+  min-width: 0;
+  border: 1px solid #485159;
+}
+
+.kb-editor-topbar {
+  justify-content: space-between;
+  background: #30383e;
+  padding: 12px;
+}
+
+#kb-metrics {
+  color: #9ca7ae;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.kb-code-editor {
+  display: flex;
+  height: 380px;
+  background: #191e22;
+  overflow: hidden;
+}
+
+#kb-lines {
+  flex: 0 0 48px;
+  margin: 0;
+  padding: 14px 10px;
+  overflow: hidden;
+  text-align: right;
+  color: #67747d;
+  user-select: none;
+  border-right: 1px solid #354047;
+  font: 13px/22px Consolas, monospace;
+}
+
+#kb-code {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 14px;
+  margin: 0;
+  resize: none;
+  overflow: auto;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: #e3e8ec;
+  white-space: pre;
+  tab-size: 4;
+  font: 13px/22px Consolas, monospace;
+}
+
+.kb-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: #2b3237;
+  border: 1px solid #485159;
+}
+
+.kb-builder-heading {
+  margin-bottom: 6px;
+}
+
+.kb-builder label {
+  font-size: 11px;
+  color: #a8b2b8;
+}
+
+.kb-builder button {
+  width: 100%;
+}
+
+.kb-builder-divider {
+  border-top: 1px solid #465057;
+  margin: 12px 0;
+}
+
+.kb-builder .kb-builder-note {
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.kb-studio-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.kb-studio button.kb-primary {
+  background: #bd8045;
+  border-color: #bd8045;
+  color: #181d20;
+  font-weight: 700;
+}
+
+.kb-studio button.kb-primary:hover {
+  background: #dfa467;
+}
+
+.kb-message {
+  margin-top: 16px;
+  padding: 12px;
+  background: #30383e;
+  border-left: 3px solid #7d8992;
+  font: 12px/1.6 Consolas, monospace;
+  white-space: pre-wrap;
+}
+
+.kb-message[data-kind="success"] {
+  border-left-color: #70b68a;
+}
+
+.kb-message[data-kind="error"] {
+  border-left-color: #d46c64;
+}
+
+@media (max-width: 800px) {
+  .kb-studio {
+    margin: 16px;
+    padding: 15px;
+  }
+
+  .kb-studio-body {
+    grid-template-columns: 1fr;
+  }
+
+  .kb-studio-actions {
+    justify-content: stretch;
+  }
+
+  .kb-studio-actions button {
+    flex: 1;
+  }
+}
+
 @media (max-width: 560px) {
   .grid {
     grid-template-columns: 1fr;
