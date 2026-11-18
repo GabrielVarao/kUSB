@@ -11,9 +11,7 @@ namespace {
 
 bool initialized = false;
 
-// Provisional OLED CS assignment
-// Do not enable physical OLED without PCB verification
-constexpr uint8_t OLED_CS = 9;
+// OLED CS is now defined centrally in board_config.h.
 
 }
 
@@ -30,8 +28,8 @@ void initialize() {
     // deselect it before SD card initialization
     // This flag must remain undefined for now
 #if defined(KUSB_ENABLE_PHYSICAL_OLED) && !defined(KUSB_WOKWI)
-    pinMode(OLED_CS, OUTPUT);
-    digitalWrite(OLED_CS, HIGH);
+    pinMode(board::OLED_CS, OUTPUT);
+    digitalWrite(board::OLED_CS, HIGH);
 #endif
 
     SPI.begin(

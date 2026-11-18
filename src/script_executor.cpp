@@ -4,10 +4,11 @@
 #include "script_executor.h"
 #include "duck_parser.h"
 #include "safety_controller.h"
-#include "hid_mock.h"
+#include "hid_transport.h"
 #include "sd_storage.h"
 #include "script_manager.h"
 #include "script_validator.h"
+#include "keymap.h"
 
 namespace kusb {
 namespace script_executor {
@@ -17,6 +18,24 @@ namespace {
 constexpr size_t MAX_SCRIPT_BYTES = 4096;
 constexpr uint32_t MAX_SCRIPT_LINES = 64;
 
+#ifdef KUSB_HW05_DEMO
+// Notepad-only macro demonstration. No system shortcuts or autorun.
+const char* const DEMO_SCRIPT =
+    "REM kUSB HW-05 named keys and keyboard layout demo\n"
+    "LAYOUT CH\n"
+    "DEFAULT_DELAY 120\n"
+    "STRINGLN kUSB HW05 keyboard ready\n"
+    "STRING BackspacX\n"
+    "BACKSPACE\n"
+    "STRING e\n"
+    "ENTER\n"
+    "STRING CH layout check\n"
+    "ENTER\n"
+    "STRING SHIFT 1 becomes plus:\n"
+    "SPACE\n"
+    "SHIFT 1\n"
+    "ENTER\n";
+#else
 const char* const DEMO_SCRIPT =
     "REM kUSB safe demonstration\n"
     "DEFAULT_DELAY 100\n"
@@ -24,6 +43,7 @@ const char* const DEMO_SCRIPT =
     "DELAY 3000\n"
     "STRINGLN Executor finished\n"
     "ENTER\n";
+#endif
 
 const char* const INVALID_SCRIPT =
     "REM Error handling demonstration\n"
@@ -39,6 +59,24 @@ uint32_t nextStepAt = 0;
 uint32_t defaultDelay = 0;
 
 bool active = false;
+
+// Physical HID is transmitted one character per update. This keeps STOP
+// responsive even when a STRING command is long.
+String pendingText;
+size_t pendingIndex = 0;
+bool pendingEnter = false;
+bool textPending = false;
+bool pendingKeyRelease = false;
+constexpr uint32_t HID_CHARACTER_INTERVAL_MS = 12;
+constexpr uint32_t HID_KEY_HOLD_MS = 25;
+
+void clearPending() {
+    pendingText = "";
+    pendingIndex = 0;
+    pendingEnter = false;
+    textPending = false;
+    pendingKeyRelease = false;
+}
 
 // Read one line from a script stored in RAM.
 bool nextLine(
@@ -119,6 +157,7 @@ void fail(
 
     active = false;
     activeScript = "";
+    clearPending();
 
     safety::reportError();
 }
@@ -166,12 +205,21 @@ bool startText(
         return false;
     }
 
+    // A script must never start if the physical USB backend failed.
+    if (!hid_transport::ready()) {
+        activeScript = "";
+        Serial.println("[EXEC] HID TRANSPORT NOT READY");
+        safety::reportError();
+        return false;
+    }
+
     if (!safety::startExecution()) {
         activeScript = "";
         Serial.println("[EXEC] START DENIED");
         return false;
     }
 
+    clearPending();
     cursor = 0;
     currentLine = 0;
     defaultDelay = 0;
@@ -197,6 +245,7 @@ void initialize() {
     currentLine = 0;
     defaultDelay = 0;
     nextStepAt = 0;
+    clearPending();
 }
 
 bool isActive() {
@@ -300,6 +349,8 @@ void abort() {
 
     active = false;
     activeScript = "";
+    clearPending();
+    hid_transport::releaseAll();
 
     cursor = 0;
 }
@@ -312,6 +363,8 @@ void update() {
     if (!safety::canSendHid()) {
         active = false;
         activeScript = "";
+        clearPending();
+        hid_transport::releaseAll();
 
         Serial.println("[EXEC] SAFETY ABORT");
         return;
@@ -323,6 +376,43 @@ void update() {
     if (
         static_cast<int32_t>(now - nextStepAt) < 0
     ) {
+        return;
+    }
+
+    // A held named key is released on a separate loop tick. STOP always
+    // runs first and releases any keys immediately.
+    if (pendingKeyRelease) {
+        hid_transport::releaseAll();
+        pendingKeyRelease = false;
+        nextStepAt = millis() + defaultDelay;
+        return;
+    }
+
+    // Complete one USB key report per loop, rather than blocking STOP
+    // for an entire STRING. Wokwi retains its original mock reporting.
+    if (textPending) {
+        if (pendingIndex < pendingText.length()) {
+            if (!hid_transport::writeCharacter(
+                    pendingText[pendingIndex]
+                )) {
+                fail(currentLine, "USB HID character failed");
+                return;
+            }
+            ++pendingIndex;
+            nextStepAt = millis() + HID_CHARACTER_INTERVAL_MS;
+            return;
+        }
+        if (pendingEnter) {
+            if (!hid_transport::sendEnter()) {
+                fail(currentLine, "USB HID Enter failed");
+                return;
+            }
+            pendingEnter = false;
+            nextStepAt = millis() + HID_CHARACTER_INTERVAL_MS;
+            return;
+        }
+        clearPending();
+        nextStepAt = millis() + defaultDelay;
         return;
     }
 
@@ -377,37 +467,48 @@ void update() {
             return;
 
         case Type::STRING:
-            if (!hid_mock::sendText(cmd.text)) {
-                fail(
-                    currentLine,
-                    "HID operation denied"
-                );
+        case Type::STRINGLN:
+            if (hid_transport::usesCharacterStream()) {
+                pendingText = cmd.text;
+                pendingIndex = 0;
+                pendingEnter = cmd.type == Type::STRINGLN;
+                textPending = true;
+                nextStepAt = millis();
                 return;
             }
-            break;
-
-        case Type::STRINGLN:
-            if (
-                !hid_mock::sendText(cmd.text) ||
-                !hid_mock::sendEnter()
-            ) {
-                fail(
-                    currentLine,
-                    "HID operation denied"
-                );
+            if (!hid_transport::sendText(cmd.text) ||
+                (cmd.type == Type::STRINGLN &&
+                 !hid_transport::sendEnter())) {
+                fail(currentLine, "HID operation denied");
                 return;
             }
             break;
 
         case Type::ENTER:
-            if (!hid_mock::sendEnter()) {
-                fail(
-                    currentLine,
-                    "HID operation denied"
-                );
+            if (!hid_transport::sendEnter()) {
+                fail(currentLine, "HID operation denied");
                 return;
             }
             break;
+
+        case Type::LAYOUT: {
+            keymap::Layout selected;
+            if (!keymap::parseLayout(cmd.text, selected) ||
+                !hid_transport::setLayout(selected)) {
+                fail(currentLine, "Invalid or denied layout");
+                return;
+            }
+            break;
+        }
+
+        case Type::KEY:
+            if (!hid_transport::pressNamedKey(cmd.text, cmd.modifiers)) {
+                fail(currentLine, "Keypress failed");
+                return;
+            }
+            pendingKeyRelease = true;
+            nextStepAt = millis() + HID_KEY_HOLD_MS;
+            return;
 
         default:
             fail(

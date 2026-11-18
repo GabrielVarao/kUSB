@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include "keymap.h"
 
 namespace kusb {
 namespace hid_usb {
@@ -15,6 +16,9 @@ bool writeCharacter(char character);
 
 // Send the Enter key.
 bool sendEnter();
+bool pressNamedKey(const String& name, uint8_t modifiers);
+bool setLayout(keymap::Layout layout);
+const char* layoutName();
 
 // Release all pressed keyboard keys.
 void releaseAll();

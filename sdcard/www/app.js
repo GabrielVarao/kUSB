@@ -36,7 +36,7 @@ async function refreshStatus() {
       data.executing ? "RUNNING" : "IDLE";
 
     document.getElementById("sd").textContent =
-      data.sdReady ? "READY" : "UNAVAILABLE";
+      data.sdReady ? (data.storage || "READY") : "UNAVAILABLE";
 
     currentSelected = data.selected || "";
 
@@ -175,8 +175,13 @@ function renderScriptPreview(content, errorLine = 0) {
         "DELAY",
         "WAIT",
         "DEFAULT_DELAY",
-        "DEfAULTDELAY",
-        "ENTER"
+        "DEFAULTDELAY",
+        "ENTER",
+        "LAYOUT", "KEYBOARD_LAYOUT", "KEY",
+        "TAB", "ESCAPE", "BACKSPACE", "DELETE", "SPACE",
+        "HOME", "END", "INSERT", "PAGEUP", "PAGEDOWN",
+        "UP", "DOWN", "LEFT", "RIGHT", "CTRL", "SHIFT",
+        "ALT", "GUI", "WIN", "ALTGR"
       ]);
 
       lines.forEach((line, index) => {
@@ -211,7 +216,7 @@ function renderScriptPreview(content, errorLine = 0) {
         } else {
             // Separate the command keyword from its arguments
             const match = line.match(
-                /^(\s*)([A-Za-z_]+)(?=\s|$)/
+                /^(\s*)([A-Za-z0-9_+]+)(?=\s|$)/
             );
 
             if (match) {
@@ -619,7 +624,7 @@ setInterval(refreshScripts, 5000);
         }
 
         const parsed = line.match(
-          /^([A-Za-z_]+)(?:\s+(.*))?$/
+          /^([A-Za-z0-9_+]+)(?:\s+(.*))?$/
         );
 
         if (!parsed) {
@@ -674,6 +679,52 @@ setInterval(refreshScripts, 5000);
           }
           continue;
         }
+
+        if (keyword === "LAYOUT" || keyword === "KEYBOARD_LAYOUT") {
+          if (/^(US|EN_US|CH|DE_CH|SWISS)$/i.test((value || "").trim())) {
+            continue;
+          }
+          return {
+            valid: false,
+            detail: `Line ${lineNumber}: Layout must be US or CH.`
+          };
+        }
+
+        // Mirrors the firmware's named-key / modifier grammar. This is
+        // a local quick check only; device preflight remains authoritative.
+        const shortcut = keyword === "KEY" ? (value || "") : line;
+        const tokens = shortcut.replace(/\+/g, " ").trim()
+          .toUpperCase().split(/\s+/).filter(Boolean);
+        const modifiers = new Set([
+          "CTRL", "CONTROL", "SHIFT", "ALT", "GUI", "WIN", "WINDOWS",
+          "ALTGR", "RALT"
+        ]);
+        const namedKeys = new Set([
+          "ENTER", "RETURN", "ESC", "ESCAPE", "BACKSPACE", "BKSP",
+          "TAB", "SPACE", "CAPSLOCK", "PRINTSCREEN", "SCROLLLOCK",
+          "PAUSE", "INSERT", "HOME", "PAGEUP", "DELETE", "DEL",
+          "END", "PAGEDOWN", "RIGHT", "RIGHTARROW", "LEFT", "LEFTARROW",
+          "DOWN", "DOWNARROW", "UP", "UPARROW", "NUMLOCK"
+        ]);
+        const validNamedKey = key =>
+          /^[A-Z0-9]$/.test(key) || /^F(?:[1-9]|1[0-2])$/.test(key) ||
+          namedKeys.has(key);
+        const seenMods = new Set();
+        let hasKey = false;
+        let validShortcut = tokens.length > 0 && tokens.length <= 5;
+        for (const token of tokens) {
+          if (!validShortcut) break;
+          if (modifiers.has(token) && !hasKey) {
+            // Keep aliases but reject a repeated exact modifier.
+            if (seenMods.has(token)) validShortcut = false;
+            seenMods.add(token);
+          } else if (!hasKey && validNamedKey(token)) {
+            hasKey = true;
+          } else {
+            validShortcut = false;
+          }
+        }
+        if (validShortcut && hasKey) continue;
 
         return {
           valid: false,
@@ -1902,4 +1953,44 @@ setInterval(refreshScripts, 5000);
   } else {
     initializeRecovery();
   }
+})();
+
+/* HW06 physical selection: saves intent, never arms or runs remotely. */
+(() => {
+  "use strict";
+  function start() {
+    const button = document.getElementById("kb-select-device");
+    const message = document.getElementById("kb-message");
+    if (!button || !message) return;
+    button.addEventListener("click", async () => {
+      const studio = window.kusbStudio;
+      const base = studio?.getBaseline?.();
+      if (!base || base.source !== "sd" || studio.hasUnsavedChanges()) {
+        message.textContent = "Load a saved script and save any changes before selecting.";
+        message.dataset.kind = "error";
+        return;
+      }
+      if (!confirm(`Select ${base.name} for a future physical BOOT run?`)) return;
+      button.disabled = true;
+      try {
+        const response = await fetch(
+          "/api/script/select?name=" + encodeURIComponent(base.name),
+          { method: "POST", cache: "no-store" }
+        );
+        const result = await response.text();
+        if (!response.ok) throw new Error(result);
+        message.textContent = `Selected ${base.name}. Hold BOOT on kUSB to execute locally.`;
+        message.dataset.kind = "success";
+        await refreshStatus();
+      } catch (error) {
+        message.textContent = `Selection failed: ${error.message}`;
+        message.dataset.kind = "error";
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else start();
 })();

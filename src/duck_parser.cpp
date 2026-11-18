@@ -1,5 +1,6 @@
 
 #include "duck_parser.h"
+#include "keymap.h"
 
 namespace kusb {
 namespace duck_parser {
@@ -138,7 +139,56 @@ bool parseLine(
         return true;
     }
 
-    error = "Unknown command: " + keyword;
+    if (keyword == "LAYOUT" || keyword == "KEYBOARD_LAYOUT") {
+        keymap::Layout selected;
+        if (!keymap::parseLayout(argument, selected)) {
+            error = "Layout must be US or CH";
+            return false;
+        }
+        output.type = CommandType::LAYOUT;
+        output.text = keymap::layoutName(selected);
+        return true;
+    }
+
+    // DuckScript-style one-line named keys and modifier combinations.
+    // Supports: TAB, BACKSPACE, LEFT, CTRL A, SHIFT TAB, CTRL+SHIFT+S,
+    // KEY F5, etc. Modifiers alone never form an executable command.
+    String shortcut = keyword == "KEY" ? argument : line;
+    shortcut.replace('+', ' ');
+    shortcut.trim();
+    uint8_t modifiers = 0;
+    String keyName;
+    bool invalid = shortcut.isEmpty();
+    unsigned tokens = 0;
+    size_t position = 0;
+    while (!invalid && position < shortcut.length()) {
+        while (position < shortcut.length() && shortcut[position] == ' ') ++position;
+        if (position >= shortcut.length()) break;
+        size_t end = position;
+        while (end < shortcut.length() && shortcut[end] != ' ') ++end;
+        String token = shortcut.substring(position, end);
+        token.toUpperCase();
+        position = end;
+        ++tokens;
+        if (tokens > 5 || !keyName.isEmpty()) { invalid = true; break; }
+        uint8_t mask = 0;
+        if (keymap::modifierToken(token, mask)) {
+            if (modifiers & mask) { invalid = true; break; }
+            modifiers |= mask;
+        } else {
+            keyName = token;
+        }
+    }
+    keymap::Stroke stroke;
+    if (!invalid && !keyName.isEmpty() &&
+        keymap::namedStroke(keyName, keymap::Layout::US, stroke)) {
+        output.type = CommandType::KEY;
+        output.text = keyName;
+        output.modifiers = modifiers;
+        return true;
+    }
+
+    error = "Unknown or invalid command: " + keyword;
     return false;
 }
 
@@ -164,6 +214,12 @@ const char* typeName(CommandType type) {
 
         case CommandType::ENTER:
             return "ENTER";
+
+        case CommandType::KEY:
+            return "KEY";
+
+        case CommandType::LAYOUT:
+            return "LAYOUT";
     }
 
     return "UNKNOWN";

@@ -4,7 +4,7 @@
 #include "hid_usb.h"
 #include "safety_controller.h"
 
-#if !defined(KUSB_WOKWI)
+#if defined(KUSB_ENABLE_REAL_HID) && !defined(KUSB_WOKWI)
 
 #include <USB.h>
 #include <USBHIDKeyboard.h>
@@ -21,25 +21,35 @@ namespace {
 USBHIDKeyboard keyboard;
 
 bool initialized = false;
+keymap::Layout currentLayout = keymap::Layout::US;
 
-// Compile-only milestone.
-//
-// Do not change this until a physical authorization
-// mechanism and hardware test procedure are ready.
-constexpr bool HARDWARE_ACTIVATION_ALLOWED = false;
+// Convert a modifier bitmask to USB HID modifier usage codes.
+void pressModifiers(uint8_t mask) {
+    for (uint8_t bit = 0; bit < 8; ++bit) {
+        if (mask & (1u << bit)) keyboard.pressRaw(uint8_t(0xE0 + bit));
+    }
+}
+
+bool sendStroke(const keymap::Stroke& stroke) {
+    if (!stroke.usage) return false;
+    pressModifiers(stroke.modifiers);
+    if (keyboard.pressRaw(stroke.usage) != 1) {
+        keyboard.releaseAll();
+        return false;
+    }
+    // Polling hosts need to observe a key-down before key-up.
+    delay(8);
+    keyboard.releaseAll();
+    return true;
+}
+
+
 
 }
 
 bool initialize() {
     if (initialized) {
         return true;
-    }
-
-    if (!HARDWARE_ACTIVATION_ALLOWED) {
-        Serial.println(
-            "[USB HID] ACTIVATION LOCKED"
-        );
-        return false;
     }
 
     // Register the keyboard interface before
@@ -80,13 +90,20 @@ bool writeCharacter(char character) {
     const unsigned char value =
         static_cast<unsigned char>(character);
 
-    // Start with printable 7-bit ASCII only.
-    // UTF-8 and keyboard-layout handling come later.
-    if (value < 32 || value > 126) {
-        return false;
-    }
+    if (value < 32 || value > 126) return false;
 
-    return keyboard.write(value) == 1;
+    keymap::Stroke stroke;
+    if (!keymap::asciiStroke(character, currentLayout, stroke)) return false;
+    if (!sendStroke(stroke)) return false;
+
+    if (stroke.deadKey) {
+        // On CH, ^, ` and ~ are dead accents. Space commits the accent.
+        // This remains bounded to one additional 8-ms key press.
+        keymap::Stroke space;
+        if (!keymap::asciiStroke(' ', currentLayout, space)) return false;
+        return sendStroke(space);
+    }
+    return true;
 }
 
 bool sendEnter() {
@@ -100,6 +117,27 @@ bool sendEnter() {
 
     return keyboard.write(KEY_RETURN) == 1;
 }
+
+bool pressNamedKey(const String& name, uint8_t modifiers) {
+    if (!initialized || !safety::canSendHid()) return false;
+    keymap::Stroke stroke;
+    if (!keymap::namedStroke(name, currentLayout, stroke)) return false;
+    pressModifiers(modifiers | stroke.modifiers);
+    if (keyboard.pressRaw(stroke.usage) != 1) {
+        keyboard.releaseAll();
+        return false;
+    }
+    // Key remains held until next executor update or STOP.
+    return true;
+}
+
+bool setLayout(keymap::Layout layout) {
+    if (!initialized || !safety::canSendHid()) return false;
+    currentLayout = layout;
+    return true;
+}
+
+const char* layoutName() { return keymap::layoutName(currentLayout); }
 
 void releaseAll() {
     if (!initialized) {
@@ -116,13 +154,8 @@ void printStatus() {
         "[USB HID] BACKEND: ESP32-S3 NATIVE USB"
     );
 
-    Serial.println(
-        "[USB HID] ACTIVATION: LOCKED"
-    );
-
-    Serial.println(
-        "[USB HID] EXECUTION: NOT CONNECTED"
-    );
+    Serial.println("[USB HID] ACTIVATION: HW-04 OPT-IN");
+    Serial.println("[USB HID] EXECUTION: SAFETY GATED");
 }
 
 }
@@ -130,7 +163,7 @@ void printStatus() {
 
 #else
 
-// Wokwi does not use the physical USB HID backend.
+// Normal and Wokwi firmware do not construct a USB keyboard descriptor.
 
 namespace kusb {
 namespace hid_usb {
@@ -150,13 +183,18 @@ bool writeCharacter(char) {
 bool sendEnter() {
     return false;
 }
+bool pressNamedKey(const String&, uint8_t) { return false; }
+bool setLayout(keymap::Layout) { return false; }
+const char* layoutName() { return "US"; }
 
 void releaseAll() {}
 
 void printStatus() {
-    Serial.println(
-        "[USB HID] WOKWI: MOCK MODE"
-    );
+#ifdef KUSB_WOKWI
+    Serial.println("[USB HID] WOKWI: MOCK MODE");
+#else
+    Serial.println("[USB HID] ACTIVATION LOCKED (BUILD FLAG OFF)");
+#endif
 }
 
 }

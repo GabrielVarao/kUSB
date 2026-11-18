@@ -2,11 +2,16 @@
 #include <Arduino.h>
 #include "web_ui.h"
 
-#ifdef KUSB_WOKWI
+#if defined(KUSB_WOKWI) || defined(KUSB_ENABLE_REAL_WEB)
 
 #include <WiFi.h>
 #include <WebServer.h>
 #include <SD.h>
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+#include <Preferences.h>
+#include <esp_system.h>
+#include "web_assets.h"
+#endif
 
 #include "safety_controller.h"
 #include "script_executor.h"
@@ -21,6 +26,11 @@ namespace {
 
 WebServer server(80);
 bool serverStarted = false;
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+String apSsid;
+String apPass;
+uint32_t credentialsUntil = 0;
+#endif
 
 constexpr size_t MAX_SCRIPT_BYTES = 4096;
 constexpr size_t MAX_FILENAME_LENGTH = 40;
@@ -70,17 +80,31 @@ void serveAsset(
     const char* mimeType
 ) {
     if (!sd_storage::ready()) {
-        server.send(
-            503,
-            "text/plain",
-            "microSD unavailable"
-        );
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+        // Flash-embedded UI works even without a card/filesystem.
+        const char* embedded = web_assets::find(path);
+        if (embedded) {
+            server.sendHeader("Cache-Control", "no-store");
+            server.send_P(200, mimeType, embedded);
+            return;
+        }
+#endif
+        server.send(503, "text/plain", "Storage unavailable");
         return;
     }
 
-    File file = SD.open(path, FILE_READ);
+    File file = sd_storage::filesystem().open(path, FILE_READ);
 
     if (!file || file.isDirectory()) {
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+        if (file) file.close();
+        const char* embedded = web_assets::find(path);
+        if (embedded) {
+            server.sendHeader("Cache-Control", "no-store");
+            server.send_P(200, mimeType, embedded);
+            return;
+        }
+#endif
         if (file) {
             file.close();
         }
@@ -127,6 +151,9 @@ void sendStatus() {
         ? "true"
         : "false";
     json += ",";
+    json += "\"storage\":\"";
+    json += sd_storage::mediumName();
+    json += "\",";
 
     json += "\"selected\":\"";
     json += selected;
@@ -148,7 +175,7 @@ void sendScripts() {
         return;
     }
 
-    File directory = SD.open("/scripts");
+    File directory = sd_storage::filesystem().open("/scripts");
 
     if (!directory || !directory.isDirectory()) {
         if (directory) {
@@ -501,7 +528,7 @@ void updateExistingScript() {
 
     // Do not destroy a backup left by an
     // interrupted previous update.
-    if (SD.exists(backup)) {
+    if (sd_storage::filesystem().exists(backup)) {
         server.send(
             409, "text/plain",
             "Recovery backup exists. Check SD manually."
@@ -511,7 +538,7 @@ void updateExistingScript() {
 
     // An abandoned staging file can be discarded
     // only when no recovery backup exists.
-    if (SD.exists(staged) && !SD.remove(staged)) {
+    if (sd_storage::filesystem().exists(staged) && !sd_storage::filesystem().remove(staged)) {
         server.send(
             500, "text/plain",
             "Could not clear old staging file"
@@ -520,7 +547,7 @@ void updateExistingScript() {
     }
 
     // Stage new content without touching the original.
-    File file = SD.open(staged, FILE_WRITE);
+    File file = sd_storage::filesystem().open(staged, FILE_WRITE);
 
     if (!file) {
         server.send(
@@ -541,7 +568,7 @@ void updateExistingScript() {
     file.close();
 
     if (written != content.length()) {
-        SD.remove(staged);
+        sd_storage::filesystem().remove(staged);
 
         server.send(
             500, "text/plain",
@@ -551,7 +578,7 @@ void updateExistingScript() {
     }
 
     // Verify the staged bytes before replacement.
-    File check = SD.open(staged, FILE_READ);
+    File check = sd_storage::filesystem().open(staged, FILE_READ);
 
     bool verified =
         check &&
@@ -574,7 +601,7 @@ void updateExistingScript() {
     }
 
     if (!verified) {
-        SD.remove(staged);
+        sd_storage::filesystem().remove(staged);
 
         server.send(
             500, "text/plain",
@@ -584,8 +611,8 @@ void updateExistingScript() {
     }
 
     // Preserve the original before replacing it.
-    if (!SD.rename(path, backup)) {
-        SD.remove(staged);
+    if (!sd_storage::filesystem().rename(path, backup)) {
+        sd_storage::filesystem().remove(staged);
 
         server.send(
             500, "text/plain",
@@ -594,10 +621,10 @@ void updateExistingScript() {
         return;
     }
 
-    if (!SD.rename(staged, path)) {
+    if (!sd_storage::filesystem().rename(staged, path)) {
         // Attempt to restore the original.
         const bool restored =
-            SD.rename(backup, path);
+            sd_storage::filesystem().rename(backup, path);
 
         Serial.println(
             restored
@@ -615,7 +642,7 @@ void updateExistingScript() {
     }
 
     // The new file is now in place.
-    if (!SD.remove(backup)) {
+    if (!sd_storage::filesystem().remove(backup)) {
         Serial.println(
             "[STUDIO] WARNING: BACKUP CLEANUP FAILED"
         );
@@ -733,7 +760,7 @@ void renameExistingScript() {
     const String newPath = "/scripts/" + newName;
 
     // Never overwrite an existing script.
-    if (SD.exists(newPath.c_str())) {
+    if (sd_storage::filesystem().exists(newPath.c_str())) {
         server.send(
             409,
             "text/plain",
@@ -742,7 +769,7 @@ void renameExistingScript() {
         return;
     }
 
-    if (!SD.rename(
+    if (!sd_storage::filesystem().rename(
         oldPath.c_str(),
         newPath.c_str()
     )) {
@@ -832,7 +859,7 @@ void duplicateExistingScript() {
 
     const String path = "/scripts/" + target;
 
-    if (SD.exists(path)) {
+    if (sd_storage::filesystem().exists(path)) {
         server.send(
             409, "text/plain",
             "Destination already exists"
@@ -840,7 +867,7 @@ void duplicateExistingScript() {
         return;
     }
 
-    File file = SD.open(path, FILE_WRITE);
+    File file = sd_storage::filesystem().open(path, FILE_WRITE);
 
     if (!file) {
         server.send(
@@ -861,7 +888,7 @@ void duplicateExistingScript() {
     file.close();
 
     if (written != content.length()) {
-        SD.remove(path);
+        sd_storage::filesystem().remove(path);
 
         server.send(
             500, "text/plain",
@@ -871,7 +898,7 @@ void duplicateExistingScript() {
     }
 
     // Verify every copied byte.
-    File check = SD.open(path, FILE_READ);
+    File check = sd_storage::filesystem().open(path, FILE_READ);
 
     bool verified =
         check &&
@@ -896,7 +923,7 @@ void duplicateExistingScript() {
     }
 
     if (!verified) {
-        SD.remove(path);
+        sd_storage::filesystem().remove(path);
 
         server.send(
             500, "text/plain",
@@ -1000,8 +1027,8 @@ void deleteExistingScript() {
     }
 
     // Create the recovery directory if needed.
-    if (!SD.exists("/deleted")) {
-        if (!SD.mkdir("/deleted")) {
+    if (!sd_storage::filesystem().exists("/deleted")) {
+        if (!sd_storage::filesystem().mkdir("/deleted")) {
             server.send(
                 500, "text/plain",
                 "Could not create recovery directory"
@@ -1010,7 +1037,7 @@ void deleteExistingScript() {
         }
     }
 
-    File recoveryDir = SD.open("/deleted");
+    File recoveryDir = sd_storage::filesystem().open("/deleted");
 
     if (!recoveryDir || !recoveryDir.isDirectory()) {
         if (recoveryDir) {
@@ -1030,7 +1057,7 @@ void deleteExistingScript() {
     const String destination = "/deleted/" + name;
 
     // Never overwrite an existing recovery copy.
-    if (SD.exists(destination.c_str())) {
+    if (sd_storage::filesystem().exists(destination.c_str())) {
         server.send(
             409, "text/plain",
             "Recovery copy already exists"
@@ -1040,7 +1067,7 @@ void deleteExistingScript() {
 
     // Rename within the same SD filesystem.
     // No permanent file removal is performed.
-    if (!SD.rename(
+    if (!sd_storage::filesystem().rename(
         source.c_str(),
         destination.c_str()
     )) {
@@ -1091,7 +1118,7 @@ void sendDeletedScripts() {
         return;
     }
 
-    File directory = SD.open("/deleted");
+    File directory = sd_storage::filesystem().open("/deleted");
 
     if (!directory) {
         // No files have been deleted yet.
@@ -1230,7 +1257,7 @@ void restoreDeletedScript() {
     const String destination = "/scripts/" + name;
 
     // Never overwrite an existing script.
-    if (SD.exists(destination.c_str())) {
+    if (sd_storage::filesystem().exists(destination.c_str())) {
         server.send(
             409,
             "text/plain",
@@ -1239,7 +1266,7 @@ void restoreDeletedScript() {
         return;
     }
 
-    File file = SD.open(source.c_str(), FILE_READ);
+    File file = sd_storage::filesystem().open(source.c_str(), FILE_READ);
 
     if (!file || file.isDirectory()) {
         if (file) {
@@ -1316,7 +1343,7 @@ void restoreDeletedScript() {
     }
 
     // Restore the script into the active library.
-    if (!SD.rename(
+    if (!sd_storage::filesystem().rename(
         source.c_str(),
         destination.c_str()
     )) {
@@ -1462,7 +1489,7 @@ void begin() {
         String path = "/scripts/" + name;
 
         // Prevent overwritting an existing script
-        if (SD.exists(path)) {
+        if (sd_storage::filesystem().exists(path)) {
             server.send(
                 409,
                 "text/plain",
@@ -1472,7 +1499,7 @@ void begin() {
         }
 
         // Create the new script file.
-        File file = SD.open(path, FILE_WRITE);
+        File file = sd_storage::filesystem().open(path, FILE_WRITE);
 
         if (!file) {
             server.send(
@@ -1495,7 +1522,7 @@ void begin() {
 
         // Remove incoplete fiiles
         if (written != content.length()) {
-            SD.remove(path);
+            sd_storage::filesystem().remove(path);
 
             server.send(
                 500,
@@ -1550,6 +1577,37 @@ void begin() {
         restoreDeletedScript
     );
 
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+    // Selecting a file from Studio never arms or executes it.
+    server.on("/api/script/select", HTTP_POST, []() {
+        if (safety::getState() != safety::State::DISARMED ||
+            script_executor::isActive()) {
+            server.send(409, "text/plain", "DISARMED state required");
+            return;
+        }
+        const String name = server.arg("name");
+        if (!validFilename(name)) {
+            server.send(400, "text/plain", "Invalid filename");
+            return;
+        }
+        String source, error;
+        if (!sd_storage::loadScript(name, source, error)) {
+            server.send(404, "text/plain", "Cannot read selected script");
+            return;
+        }
+        script_validator::Result result;
+        if (!script_validator::validate(source, result)) {
+            server.send(422, "text/plain", "Script validation failed");
+            return;
+        }
+        if (!script_manager::selectScript(name)) {
+            server.send(409, "text/plain", "Selection failed");
+            return;
+        }
+        sendStatus();
+    });
+#endif
+
     server.onNotFound([]() {
         server.send(
             404,
@@ -1558,43 +1616,136 @@ void begin() {
         );
     });
 
+#ifdef KUSB_WOKWI
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
-
     WiFi.begin("Wokwi-GUEST", "", 6);
+    Serial.println("[WEB] CONNECTING TO WOKWI-GUEST");
+#else
+    const uint64_t mac = ESP.getEfuseMac();
+    char suffix[7];
+    snprintf(suffix, sizeof(suffix), "%06lX",
+             static_cast<unsigned long>(mac & 0xFFFFFFUL));
+    apSsid = "kUSB-" + String(suffix);
+    // Start RF before generating a new passphrase so hardware RNG has
+    // the radio entropy source available.
+    WiFi.mode(WIFI_AP_STA);
+    Preferences prefs;
+    if (prefs.begin("kusb-ap", false)) {
+        apPass = prefs.getString("pass", "");
 
-    Serial.println(
-        "[WEB] CONNECTING TO WOKWI-GUEST"
-    );
+        const String newPassword = "kUSB2026Test";
+
+        if (apPass != newPassword) {
+            apPass = newPassword;
+            prefs.putString("pass", apPass);
+        }
+        prefs.end();
+    }
+    if (apPass.length() < 12) {
+        Serial.println("[WEB] AP PASSWORD GENERATION FAILED");
+        return;
+    }
+    WiFi.softAPConfig(
+        IPAddress(192,168,4,1),
+        IPAddress(192,168,4,1),
+        IPAddress(255,255,255,0));
+    if (!WiFi.softAP(apSsid.c_str(), apPass.c_str(), 6, false, 2)) {
+        Serial.println("[WEB] AP START FAILED");
+        return;
+    }
+
+    const char* hotspotSSID = "Gabuuu";
+    const char* hotspotPassword = "123456789";
+
+
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(hotspotSSID, hotspotPassword);
+
+    const unsigned long start = millis();
+
+    while (WiFi.status() != WL_CONNECTED &&
+           millis() - start < 10000) {
+        delay(100);
+    }
+
+    if (WiFi.status() == WL_CONNECTED) {
+        Serial.print("[WEB] CONNECTED TO HOTSPOT: ");
+        Serial.println(hotspotSSID);
+        Serial.print("[WEB] IP: ");
+        Serial.println(WiFi.localIP());
+    } else {
+        Serial.println("[WEB] HOTSPOT CONNECTION FAILED");
+    }
+    server.begin();
+    serverStarted = true;
+    credentialsUntil = millis() + 30000;
+    Serial.printf("[WEB] AP READY: %s / 192.168.4.1\n", apSsid.c_str());
+#endif
 }
 
 void update() {
+#ifdef KUSB_WOKWI
     if (WiFi.status() != WL_CONNECTED) {
         if (serverStarted) {
             server.stop();
             serverStarted = false;
-
             Serial.println("[WEB] DISCONNECTED");
         }
         return;
     }
-
     if (!serverStarted) {
         server.begin();
         serverStarted = true;
-
         Serial.print("[WEB] IP: ");
         Serial.println(WiFi.localIP());
+    }
+#endif
+    if (serverStarted) server.handleClient();
+}
 
-        Serial.println("[WEB] SERVER READY");
-        Serial.println("[WEB] PORT: 80");
+bool credentialsVisible() {
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+    return serverStarted &&
+        static_cast<int32_t>(credentialsUntil - millis()) > 0;
+#else
+    return false;
+#endif
+}
+
+
+String credentialsFrame() {
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+    if (!serverStarted) {
+        return "WEB SERVER OFFLINE";
     }
 
-    server.handleClient();
+    if (WiFi.status() == WL_CONNECTED) {
+        return String("kUSB HOTSPOT: OK\n") +
+               "IP: " + WiFi.localIP().toString() +
+               "\nOPEN IP IN BROWSER\n" +
+               apSsid;
+    }
+
+    return String("HOTSPOT: OFFLINE\n") +
+           apSsid +
+           "\nPASS: " + apPass +
+           "\n192.168.4.1";
+#else
+    return "";
+#endif
 }
 
+void showCredentials() {
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+    if (serverStarted) {
+        credentialsUntil = millis() + 30000;
+    }
+#endif
 }
-}
+
+} // namespace web_ui
+} // namespace kusb
 
 #else
 
@@ -1606,6 +1757,9 @@ void begin() {
 }
 
 void update() {}
+bool credentialsVisible() { return false; }
+String credentialsFrame() { return ""; }
+void showCredentials() {}
 
 }
 }

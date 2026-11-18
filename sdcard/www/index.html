@@ -97,8 +97,8 @@
     </div>
 
     <footer>
-      SIMULATION MODE // USB HID DISABLED<br>
-      READ-ONLY INTERFACE // NO REMOTE EXECUTION<br>
+      CONFIGURATION MODE // NO AUTOMATIC USB INPUT<br>
+      LOCAL PHYSICAL CONFIRMATION REQUIRED FOR EXECUTION<br>
       STATUS: 1.5S REFRESH // LIBRARY: 5S REFRESH
     </footer>
   </main>
@@ -172,7 +172,7 @@
         Loading recovery...
       </div>
 
-      <div class="kb-builder-divider"></div>
+      <div class="kb-builder-divier"></div>
 
       <button id="kb-refresh-library" type="button">
         Refresh scripts
@@ -193,6 +193,8 @@
         <option value="WAIT">WAIT</option>
         <option value="DEFAULT_DELAY">DEFAULT_DELAY</option>
         <option value="ENTER">ENTER</option>
+        <option value="KEY">KEY (e.g. F5 / TAB)</option>
+        <option value="LAYOUT">LAYOUT (US / CH)</option>
         <option value="REM">REM</option>
       </select>
 
@@ -218,7 +220,7 @@
       </button>
 
       <p class="kb-builder-note">
-        Browser drafts are not saved to the ESP32 SD card.
+        Browser drafts are not saved to the ESP32 device.
       </p>
     </aside>
   </div>
@@ -234,7 +236,10 @@
       Download .duck
     </button>
     <button id="kb-save-sd" type="button">
-      Save to microSD
+      Save to device
+    </button>
+    <button id="kb-select-device" type="button" class="kb-primary">
+      Select for physical run
     </button>
     <button id="kb-update-sd" type="button">
       Save Changes

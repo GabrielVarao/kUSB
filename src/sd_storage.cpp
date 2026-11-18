@@ -2,6 +2,9 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <SD.h>
+#if defined(KUSB_ENABLE_FLASH_STORAGE) && !defined(KUSB_WOKWI)
+#include <LittleFS.h>
+#endif
 
 #include "board_config.h"
 #include "sd_storage.h"
@@ -15,6 +18,7 @@ namespace sd_storage {
 namespace {
 
 bool mounted = false;
+bool usingSd = false;
 
 constexpr uint32_t SD_SPI_FREQUENCY = 4000000;
 constexpr size_t MAX_PREVIEW_BYTES = 4096;
@@ -23,44 +27,73 @@ constexpr size_t MAX_PREVIEW_BYTES = 4096;
 
 bool begin() {
     mounted = false;
+    usingSd = false;
 
     if (!board::SD_ENABLED) {
-        Serial.println("[SD] DISABLED");
+        Serial.println("[STORAGE] DISABLED");
         return false;
     }
 
-    Serial.println("[SD] INITIALIZING");
+    spi_bus::initialize();
 
-    spi_bus::initialize(); 
-    
-    if (!SD.begin(
-        board::SD_CS,
-        SPI,
-        SD_SPI_FREQUENCY
-    )) {
-        Serial.println("[SD] MOUNT FAILED");
+    if (SD.begin(board::SD_CS, SPI, SD_SPI_FREQUENCY)) {
+        mounted = true;
+        usingSd = true;
+        Serial.printf("[STORAGE] MICROSD: %llu bytes\n",
+            (unsigned long long)SD.totalBytes());
+    }
+#if defined(KUSB_ENABLE_FLASH_STORAGE) && !defined(KUSB_WOKWI)
+    else {
+        // Dedicated HW06 test environment only. Initial LittleFS setup may
+        // format its SPIFFS/LittleFS data partition on a fresh board.
+        // It does NOT erase the application firmware or the NVS partition.
+        if (LittleFS.begin(true)) {
+            mounted = true;
+            Serial.printf("[STORAGE] INTERNAL FLASH: %llu bytes\n",
+                (unsigned long long)LittleFS.totalBytes());
+        }
+    }
+#endif
+
+    if (!mounted) {
+        Serial.println("[STORAGE] NO FILESYSTEM");
         return false;
     }
 
-    mounted = true;
-
-    Serial.println("[SD] MOUNT SUCCESS");
-
-    Serial.printf(
-        "[SD] CAPACITY: %llu bytes\n",
-        (unsigned long long)SD.totalBytes()
-    );
-
+    fs::FS& disk = filesystem();
+    if (!disk.exists("/scripts") && !disk.mkdir("/scripts")) {
+        Serial.println("[STORAGE] FAILED TO CREATE /scripts");
+        mounted = false;
+        return false;
+    }
+    if (!disk.exists("/deleted") && !disk.mkdir("/deleted")) {
+        Serial.println("[STORAGE] FAILED TO CREATE /deleted");
+        mounted = false;
+        return false;
+    }
+    Serial.printf("[STORAGE] READY: %s\n", mediumName());
     return true;
 }
 
-bool ready() {
-    return mounted;
+bool ready() { return mounted; }
+
+bool isMicroSd() { return mounted && usingSd; }
+
+const char* mediumName() {
+    if (!mounted) return "NONE";
+    return usingSd ? "SD" : "FLASH";
+}
+
+fs::FS& filesystem() {
+#if defined(KUSB_ENABLE_FLASH_STORAGE) && !defined(KUSB_WOKWI)
+    if (!usingSd) return LittleFS;
+#endif
+    return SD;
 }
 
 void printStatus() {
     Serial.print("[SD] STATUS: ");
-    Serial.println(mounted ? "READY" : "NOT READY");
+    Serial.println(mounted ? mediumName() : "NOT READY");
 }
 
 void listScripts() {
@@ -69,7 +102,7 @@ void listScripts() {
         return;
     }
 
-    File directory = SD.open("/scripts");
+    File directory = filesystem().open("/scripts");
 
     if (!directory || !directory.isDirectory()) {
         Serial.println(
@@ -112,7 +145,7 @@ void readExample() {
 
     const char* path = "/scripts/hello.duck";
 
-    File file = SD.open(path, FILE_READ);
+    File file = filesystem().open(path, FILE_READ);
 
     if (!file || file.isDirectory()) {
         Serial.println("[SD] ERROR: FILE NOT FOUND");
@@ -197,7 +230,7 @@ bool loadScript(
 
     const String path = "/scripts/" + filename;
 
-    File file = SD.open(path.c_str(), FILE_READ);
+    File file = filesystem().open(path.c_str(), FILE_READ);
 
     if (!file || file.isDirectory()) {
         error = "Script file unavailable";

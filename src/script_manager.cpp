@@ -1,6 +1,9 @@
 
 #include <Arduino.h>
 #include <SD.h>
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+#include <Preferences.h>
+#endif
 
 #include "script_manager.h"
 #include "sd_storage.h"
@@ -59,6 +62,17 @@ String makePath(const String& filename) {
 
 void initialize() {
     selectedScript = "";
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+    // Selection persists across USB disconnects, but ARM/RUN never does.
+    if (sd_storage::ready()) {
+        Preferences prefs;
+        if (prefs.begin("kusb-select", true)) {
+            const String previous = prefs.getString("script", "");
+            prefs.end();
+            if (!previous.isEmpty()) selectScript(previous);
+        }
+    }
+#endif
     Serial.println("[SCRIPTS] MANAGER INITIALIZED");
 }
 
@@ -68,7 +82,7 @@ void listScripts() {
         return;
     }
 
-    File directory = SD.open("/scripts");
+    File directory = sd_storage::filesystem().open("/scripts");
 
     if (!directory || !directory.isDirectory()) {
         Serial.println("[SCRIPTS] DIRECTORY MISSING");
@@ -145,7 +159,7 @@ bool selectScript(const String& filename) {
 
     String path = makePath(name);
 
-    File file = SD.open(path.c_str(), FILE_READ);
+    File file = sd_storage::filesystem().open(path.c_str(), FILE_READ);
 
     if (!file || file.isDirectory()) {
         Serial.println("[SCRIPTS] FILE NOT FOUND");
@@ -166,6 +180,13 @@ bool selectScript(const String& filename) {
     }
 
     selectedScript = name;
+#if defined(KUSB_ENABLE_REAL_WEB) && !defined(KUSB_WOKWI)
+    Preferences prefs;
+    if (prefs.begin("kusb-select", false)) {
+        prefs.putString("script", selectedScript);
+        prefs.end();
+    }
+#endif
 
     Serial.print("[SCRIPTS] SELECTED: ");
     Serial.println(selectedScript);

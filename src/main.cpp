@@ -3,7 +3,7 @@
 
 #include "board_config.h"
 #include "safety_controller.h"
-#include "hid_mock.h"
+#include "hid_transport.h"
 #include "duck_parser.h"
 #include "script_executor.h"
 #include "sd_storage.h"
@@ -20,6 +20,67 @@ static uint32_t lastHeartbeat = 0;
 
 static constexpr uint32_t HEARTBEAT_MS = 5000;
 
+#if defined(KUSB_ENABLE_REAL_HID) && !defined(KUSB_WOKWI)
+// On HW-04 firmware the physical BOOT button is an explicit local consent
+// input. Press and hold >=1200ms, then release to run the fixed demo.
+// Any new press during RUNNING is an immediate STOP.
+static void updatePhysicalHidButton() {
+    constexpr uint32_t HOLD_MS = 1200;
+    static bool wasPressed = false;
+    static bool suppressOnRelease = false;
+    static uint32_t pressedAt = 0;
+
+    const bool pressed =
+        digitalRead(board::BOOT_BUTTON) == LOW;
+    const uint32_t now = millis();
+
+    if (pressed && !wasPressed) {
+        pressedAt = now;
+        suppressOnRelease = false;
+        if (safety::getState() == safety::State::RUNNING) {
+            script_executor::abort();
+            safety::stop();
+            suppressOnRelease = true;
+        }
+    }
+    if (!pressed && wasPressed) {
+        const uint32_t heldMs = now - pressedAt;
+#if defined(KUSB_ENABLE_REAL_WEB)
+        if (!suppressOnRelease && heldMs < HOLD_MS &&
+            safety::getState() == safety::State::DISARMED) {
+            // Short tap only reveals the local AP password on the OLED.
+            web_ui::showCredentials();
+        }
+#endif
+        if (!suppressOnRelease && heldMs >= HOLD_MS) {
+            if (safety::getState() == safety::State::ERROR) {
+                safety::resetError();
+            } else if (safety::getState() == safety::State::DISARMED &&
+                       hid_transport::ready()) {
+#if defined(KUSB_ENABLE_REAL_WEB)
+                // Requires locally holding BOOT. Browser cannot arm/run.
+                if (sd_storage::ready() &&
+                    !script_manager::getSelected().isEmpty() &&
+                    safety::arm() &&
+                    !script_executor::runSelected()) {
+                    safety::stop();
+                }
+#else
+                // HW-04 / HW-05 preserve their fixed local demo.
+                if (safety::arm() &&
+                    !script_executor::runDemo(false)) {
+                    safety::stop();
+                }
+#endif
+            }
+        }
+    }
+    wasPressed = pressed;
+}
+#else
+static void updatePhysicalHidButton() {}
+#endif
+
 void printStatus() {
     Serial.print("[kUSB] STATE: ");
     Serial.println(safety::getStateName());
@@ -27,7 +88,7 @@ void printStatus() {
     Serial.print("[kUSB] EXECUTION AUTHORIZED: ");
     Serial.println(
         safety::canSendHid()
-            ? "YES (SIMULATION)"
+            ? hid_transport::modeName()
             : "NO"
     );
 
@@ -64,12 +125,18 @@ void printSystemInfo() {
     #ifdef KUSB_WOKWI
         Serial.println("OLED: MOCK ENABLED");
         Serial.println("WiFi: WOKWI SIMULATION ENABLED");
-    #else  
+    #elif defined(KUSB_ENABLE_PHYSICAL_OLED)
+        Serial.println("OLED: PHYSICAL SPI ENABLED");
+#ifdef KUSB_ENABLE_REAL_WEB
+        Serial.println("WiFi: PRIVATE AP / CONFIGURATION ONLY");
+#else
+        Serial.println("WiFi: DISABLED");
+#endif
+    #else
         Serial.println("OLED: SPI HARDWARE PENDING");
         Serial.println("WiFi: DISABLED");
     #endif
-    Serial.println("USB HID: DISABLED");
-    Serial.println("HID MOCK: ENABLED");
+    Serial.printf("HID TRANSPORT: %s\n", hid_transport::modeName());
     Serial.println("Autorun: DISABLED");
     Serial.println("--------------------------------");
 }
@@ -283,11 +350,18 @@ void setup() {
     Serial.begin(115200);
     delay(1500);
 
-    hid_mock::initialize();
-    hid_usb::printStatus();
     safety::initialize();
     status_led::initialize();
     script_executor::initialize();
+
+#if defined(KUSB_ENABLE_REAL_HID) && !defined(KUSB_WOKWI)
+    pinMode(board::BOOT_BUTTON, INPUT_PULLUP);
+#endif
+
+    // Registers the appropriate release-all callback and, in HW-04 only,
+    // initializes native USB HID. The normal build remains mock-only.
+    hid_transport::initialize();
+    hid_usb::printStatus();
 
     Serial.println("[kUSB] BOOTING");
 
@@ -309,6 +383,7 @@ void setup() {
 
 void loop() {
     updateSerialConsole();
+    updatePhysicalHidButton();
 
     script_executor::update();
 

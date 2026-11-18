@@ -6,6 +6,7 @@
 #include "oled_spi_backend.h"
 
 #include "spi_bus.h"
+#include "board_config.h"
 
 namespace kusb {
 namespace oled_spi_backend {
@@ -17,11 +18,10 @@ namespace {
 constexpr uint8_t OLED_WIDTH = 128;
 constexpr uint8_t OLED_HEIGHT = 32;
 
-// PROVISIONAL PIN ASSIGNMENTS
-// Mus be confirmed against Raphael's PCB
-constexpr uint8_t OLED_CS = 9;
-constexpr uint8_t OLED_DC = 8;
-constexpr uint8_t OLED_RESET = 14;
+// Use the final board mapping shared with SD/SPI and the OLED test.
+constexpr uint8_t OLED_CS = board::OLED_CS;
+constexpr uint8_t OLED_DC = board::OLED_DC;
+constexpr uint8_t OLED_RESET = board::OLED_RST;
 
 // Shared SPI bus:
 // SCK  = GPIO12
@@ -30,7 +30,7 @@ constexpr uint8_t OLED_RESET = 14;
 //
 // GPIO10 is reserved for microSD CS
 
-constexpr uint32_t OLED_SPI_SPEED = 4000000;
+constexpr uint32_t OLED_SPI_SPEED = 1000000; // HW-02 tested value
 
 // Hardware SPI rather than software bit-banging
 Adafruit_SSD1306 display(

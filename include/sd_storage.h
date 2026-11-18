@@ -1,10 +1,15 @@
 #pragma once
+#include <Arduino.h>
+#include <FS.h>
 
 namespace kusb {
 namespace sd_storage {
 
 bool begin();
 bool ready();
+fs::FS& filesystem();
+bool isMicroSd();
+const char* mediumName();
 
 void printStatus();
 void listScripts();
